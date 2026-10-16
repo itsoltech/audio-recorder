@@ -62,17 +62,17 @@ impl BlockKind {
 
     pub fn title(&self) -> &'static str {
         match self {
-            BlockKind::Application(_) => "Application",
-            BlockKind::SystemAudio => "System Audio",
-            BlockKind::InputDevice(_) => "Input Device",
-            BlockKind::Volume(_) => "Volume",
-            BlockKind::Meter => "Peak/RMS",
+            BlockKind::Application(_) => "App Source",
+            BlockKind::SystemAudio => "System Mix",
+            BlockKind::InputDevice(_) => "Input",
+            BlockKind::Volume(_) => "Gain",
+            BlockKind::Meter => "Level Meter",
             BlockKind::Limiter(_) => "Limiter",
             BlockKind::Compressor(_) => "Compressor",
-            BlockKind::Eq5(_) => "EQ",
+            BlockKind::Eq5(_) => "5-Band EQ",
             BlockKind::SpeechDenoise(_) => "Speech Denoise",
-            BlockKind::OutputDevice(_) => "Output Device",
-            BlockKind::Recorder(_) => "Recorder",
+            BlockKind::OutputDevice(_) => "Monitor",
+            BlockKind::Recorder(_) => "File Recorder",
         }
     }
 
@@ -97,8 +97,14 @@ impl BlockKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub id: BlockId,
+    /// Name the user wrote on the module; the UI shows a default without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub position: [f32; 2],
     pub enabled: bool,
+    /// The module shows its response graph on the canvas.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expanded: bool,
     #[serde(flatten)]
     pub kind: BlockKind,
 }
@@ -122,9 +128,9 @@ pub struct Session {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GraphError {
-    #[error("A block cannot be connected to itself")]
+    #[error("A module cannot be connected to itself")]
     SelfConnection,
-    #[error("These blocks are already connected")]
+    #[error("These modules are already connected")]
     Duplicate,
     #[error("Sources have no input")]
     IntoSource,
@@ -132,7 +138,7 @@ pub enum GraphError {
     FromSink,
     #[error("This connection would create a loop")]
     Cycle,
-    #[error("Unknown block")]
+    #[error("Unknown module")]
     UnknownBlock,
     #[error("Stop the session to edit connections")]
     SessionRunning,
@@ -170,8 +176,10 @@ impl Session {
         let id = Uuid::new_v4();
         self.blocks.push(Block {
             id,
+            name: None,
             position,
             enabled: true,
+            expanded: false,
             kind,
         });
         id

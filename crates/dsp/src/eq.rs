@@ -1,4 +1,4 @@
-use ar_graph::{Eq5Params, EqBandKind};
+use ar_graph::{Eq5Params, EqBand, EqBandKind};
 use biquad::{Biquad, Coefficients, DirectForm2Transposed, ToHertz, Type};
 
 use crate::{AudioBuf, ParamCodec, Processor, SAMPLE_RATE};
@@ -29,25 +29,52 @@ impl Eq5 {
     }
 
     fn update_band(&mut self, i: usize) {
-        let b = self.current.bands[i];
-        self.active[i] = b.gain_db.abs() > 0.01;
-        if !self.active[i] {
-            return;
-        }
-        let freq = b.freq_hz.clamp(20.0, 20_000.0);
-        let q = b.q.clamp(0.1, 10.0);
-        let gain = b.gain_db.clamp(-24.0, 24.0);
-        let ty = match b.kind {
-            EqBandKind::LowShelf => Type::LowShelf(gain),
-            EqBandKind::Peak => Type::PeakingEQ(gain),
-            EqBandKind::HighShelf => Type::HighShelf(gain),
-        };
-        let coefs = Coefficients::<f32>::from_params(ty, (SAMPLE_RATE as f32).hz(), freq.hz(), q)
-            .unwrap_or_else(|_| identity());
-        for f in &mut self.filters[i] {
-            f.update_coefficients(coefs);
+        let coefs = band_coefficients(&self.current.bands[i]);
+        self.active[i] = coefs.is_some();
+        if let Some(coefs) = coefs {
+            for f in &mut self.filters[i] {
+                f.update_coefficients(coefs);
+            }
         }
     }
+}
+
+/// Filter of one band, `None` when its gain is zero and it does nothing.
+fn band_coefficients(b: &EqBand) -> Option<Coefficients<f32>> {
+    if b.gain_db.abs() <= 0.01 {
+        return None;
+    }
+    let freq = b.freq_hz.clamp(20.0, 20_000.0);
+    let q = b.q.clamp(0.1, 10.0);
+    let gain = b.gain_db.clamp(-24.0, 24.0);
+    let ty = match b.kind {
+        EqBandKind::LowShelf => Type::LowShelf(gain),
+        EqBandKind::Peak => Type::PeakingEQ(gain),
+        EqBandKind::HighShelf => Type::HighShelf(gain),
+    };
+    Some(Coefficients::<f32>::from_params(ty, (SAMPLE_RATE as f32).hz(), freq.hz(), q).unwrap_or_else(|_| identity()))
+}
+
+/// Gain in dB of the whole EQ at each of `freqs` (Hz), from the same
+/// filters the audio goes through.
+pub fn response_db(p: &Eq5Params, freqs: &[f32]) -> Vec<f32> {
+    let bands: Vec<Coefficients<f32>> = p.bands.iter().filter_map(band_coefficients).collect();
+    freqs
+        .iter()
+        .map(|f| {
+            let w = std::f32::consts::TAU * f / SAMPLE_RATE as f32;
+            // z^-1 and z^-2 on the unit circle.
+            let (c1, s1, c2, s2) = (w.cos(), -w.sin(), (2.0 * w).cos(), -(2.0 * w).sin());
+            bands
+                .iter()
+                .map(|k| {
+                    let (nr, ni) = (k.b0 + k.b1 * c1 + k.b2 * c2, k.b1 * s1 + k.b2 * s2);
+                    let (dr, di) = (1.0 + k.a1 * c1 + k.a2 * c2, k.a1 * s1 + k.a2 * s2);
+                    10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di).max(1e-12)).log10()
+                })
+                .sum()
+        })
+        .collect()
 }
 
 fn identity() -> Coefficients<f32> {

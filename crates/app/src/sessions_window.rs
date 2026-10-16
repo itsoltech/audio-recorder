@@ -1,23 +1,171 @@
-//! Main window: list of sessions and application settings.
+//! Main window: the sessions as cards like the modules in the editor, each
+//! with its tape label, signal chain, takes and transport, and the
+//! application settings.
 
-use ar_graph::{RecordFormat, SessionId};
+use std::sync::Arc;
+
+use ar_engine::BlockState;
+use ar_graph::{Block, BlockKind, BlockRole, RecordFormat, SessionId};
 use ar_library::ThemePref;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription};
 use gpui_kit::component::form::{Field, Form};
 use gpui_kit::component::notification::NotificationType;
-use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 
-use crate::components::{ChoiceButtons, Hint, StatusDot, dialogs};
-use crate::live::format_clock;
+use crate::components::buttons::{icon_key, key_button, transport_button};
+use crate::components::menu::{self, ConsoleMenu, MenuEntry};
+use crate::components::{ChoiceButtons, Hint, dialogs};
+use crate::live::format_counter;
 use crate::session_window::open_session_window;
 use crate::state::{AppEvent, AppState};
+use crate::theme::{self, Console};
+use crate::ui;
+
+/// Height of the title bar, as in the session window.
+pub const BAR_H: f32 = 46.0;
+/// Sources and outputs named on a card; the rest are counted.
+const CHAIN_SOURCES: usize = 3;
+const CHAIN_OUTPUTS: usize = 2;
 
 pub struct SessionsWindow {
+    /// Right-click menu of a session and where it was opened.
+    menu: Option<(Entity<ConsoleMenu>, Point<Pixels>, Subscription)>,
     _subs: Vec<Subscription>,
     _tick: Task<()>,
+}
+
+/// A source or output named in a card's signal chain.
+struct Endpoint {
+    label: String,
+    app_icon: Option<Arc<Image>>,
+    icon: Icon,
+    recorder: bool,
+}
+
+/// What a card shows, read from the app state at once.
+struct Card {
+    id: SessionId,
+    name: String,
+    running: bool,
+    seconds: f64,
+    /// While running: modules with errors and sources waiting for audio.
+    errors: usize,
+    waiting: usize,
+    sources: Vec<Endpoint>,
+    outputs: Vec<Endpoint>,
+    takes: usize,
+    last_take: Option<OffsetDateTime>,
+}
+
+fn card(id: SessionId, cx: &App) -> Option<Card> {
+    let state = AppState::global(cx).read(cx);
+    let session = state.session(id)?;
+    let runtime = state.runtimes.get(&id);
+    let count = |st: BlockState| runtime.map_or(0, |r| r.blocks.values().filter(|b| b.telemetry.state() == st).count());
+    let endpoint = |b: &Block| Endpoint {
+        // A recorder nobody named is known by its format.
+        label: match &b.kind {
+            BlockKind::Recorder(p) if b.name.as_deref().is_none_or(|n| n.trim().is_empty()) => {
+                p.format.label().to_string()
+            }
+            _ => ui::block_label(b),
+        },
+        app_icon: ui::app_icon(b, cx),
+        icon: ui::kind_icon(&b.kind),
+        recorder: matches!(b.kind, BlockKind::Recorder(_)),
+    };
+    let with_role = |role: BlockRole| -> Vec<Endpoint> {
+        session.blocks.iter().filter(|b| b.kind.role() == role).map(endpoint).collect()
+    };
+    let takes = state.library.items.iter().filter(|r| r.session_id == id);
+    Some(Card {
+        id,
+        name: session.name.clone(),
+        running: runtime.is_some(),
+        seconds: runtime.map_or(0.0, |r| r.seconds()),
+        errors: count(BlockState::Error),
+        waiting: count(BlockState::Waiting),
+        sources: with_role(BlockRole::Source),
+        outputs: with_role(BlockRole::Sink),
+        takes: takes.clone().count(),
+        last_take: takes.map(|r| r.started_at).max(),
+    })
+}
+
+/// "1 take", "4 takes".
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
+}
+
+/// When a take started: the time for today and yesterday, otherwise the
+/// date.
+fn when(t: OffsetDateTime, offset: UtcOffset) -> String {
+    let now = OffsetDateTime::now_utc().to_offset(offset);
+    let t = t.to_offset(offset);
+    let time = t.format(format_description!("[hour]:[minute]")).unwrap_or_default();
+    if t.date() == now.date() {
+        format!("today, {time}")
+    } else if now.date().previous_day() == Some(t.date()) {
+        format!("yesterday, {time}")
+    } else if t.year() == now.year() {
+        t.format(format_description!("[day padding:none] [month repr:short]")).unwrap_or_default()
+    } else {
+        t.format(format_description!("[day padding:none] [month repr:short] [year]")).unwrap_or_default()
+    }
+}
+
+fn toggle_run(id: SessionId, cx: &mut App) {
+    AppState::global(cx).update(cx, |s, cx| {
+        if s.is_running(id) {
+            s.stop_session(id, cx)
+        } else {
+            s.start_session(id, cx)
+        }
+    });
+}
+
+/// Sources, an arrow and outputs, e.g. "Slack  Mic → FLAC 24-bit".
+fn chain(sources: &[Endpoint], outputs: &[Endpoint], muted: Hsla, c: &Console) -> Div {
+    let endpoint = |e: &Endpoint| {
+        h_flex()
+            .gap(px(5.))
+            .flex_none()
+            .max_w(px(150.))
+            .child(match &e.app_icon {
+                Some(icon) => img(icon.clone()).size(px(14.)).flex_none().into_any_element(),
+                None => e
+                    .icon
+                    .clone()
+                    .xsmall()
+                    .text_color(if e.recorder { c.record } else { muted })
+                    .into_any_element(),
+            })
+            .child(div().min_w_0().truncate().child(e.label.clone()))
+    };
+    let side = |list: &[Endpoint], shown: usize, none: &'static str| {
+        let rest = list.len().saturating_sub(shown);
+        h_flex()
+            .gap(px(10.))
+            .flex_none()
+            .when(list.is_empty(), |d| d.child(div().text_color(muted).child(none)))
+            .children(list.iter().take(shown).map(endpoint))
+            .when(rest > 0, |d| d.child(div().text_color(muted).child(format!("+{rest}"))))
+    };
+    h_flex()
+        .gap(px(8.))
+        .min_w_0()
+        .overflow_hidden()
+        .text_xs()
+        .child(side(sources, CHAIN_SOURCES, "No sources"))
+        .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
+        .child(side(outputs, CHAIN_OUTPUTS, "No outputs"))
 }
 
 impl SessionsWindow {
@@ -46,6 +194,7 @@ impl SessionsWindow {
             }
         });
         Self {
+            menu: None,
             _subs: subs,
             _tick: tick,
         }
@@ -66,7 +215,7 @@ impl SessionsWindow {
                 s.settings.recordings_folder.display().to_string(),
             )
         };
-        let message = format!("Delete session “{name}”? Its recordings stay on disk in {folder}.");
+        let message = format!("Delete session “{name}”? Its takes stay on disk in {folder}.");
         dialogs::confirm(window, cx, "Delete session", message, "Delete", move |_, cx| {
             AppState::global(cx).update(cx, |s, cx| s.delete_session(id, cx));
         });
@@ -135,182 +284,349 @@ impl SessionsWindow {
             dialog.title("Settings").w(px(520.)).child(
                 Form::vertical()
                     .gap_3()
-                    .child(Field::new().label("Recordings folder").child(folder))
+                    .child(Field::new().label("Takes folder").child(folder))
                     .child(Field::new().label("Default format for new recorders").child(formats))
-                    .child(Field::new().label("Appearance").child(themes)),
+                    .child(Field::new().label("Appearance").child(themes))
+                    .child(
+                        Field::new().label("Calls").child(
+                            Switch::new("suggest-recording")
+                                .label("Suggest recording when an app in a session starts a call")
+                                .checked(settings.suggest_recording)
+                                .on_change(|checked, window, cx| {
+                                    let checked = *checked;
+                                    AppState::global(cx).update(cx, |s, cx| {
+                                        s.settings.suggest_recording = checked;
+                                        s.save_settings(cx);
+                                    });
+                                    window.refresh();
+                                }),
+                        ),
+                    ),
             )
         });
     }
 
-    fn render_row(&self, id: SessionId, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let state = AppState::global(cx);
-        let (name, running, seconds, blocks) = {
-            let s = state.read(cx);
-            let sess = s.session(id);
-            (
-                sess.map(|s| s.name.clone()).unwrap_or_default(),
-                s.is_running(id),
-                s.runtimes.get(&id).map(|r| r.seconds()).unwrap_or(0.0),
-                sess.map(|s| s.blocks.len()).unwrap_or(0),
-            )
-        };
-        h_flex()
-            .id(("session", id.as_u128() as u64))
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .hover(|d| d.bg(theme.muted))
-            .on_click(move |ev, _, cx| {
-                if ev.click_count() >= 2 {
-                    open_session_window(id, cx);
-                }
-            })
-            .child(StatusDot::new(if running {
-                crate::ui::ok_color()
-            } else {
-                theme.muted_foreground.opacity(0.4)
-            }))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .child(div().text_base().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(Hint::new(if running {
-                        format!("Running · {}", format_clock(seconds))
-                    } else {
-                        format!("Stopped · {blocks} blocks")
-                    })),
-            )
-            .child(
-                Button::new(("run", id.as_u128() as u64))
-                    .icon(if running { IconName::Square } else { IconName::Play })
-                    .small()
-                    .when(running, |b| b.danger())
-                    .tooltip(if running { "Stop" } else { "Run" })
-                    .on_click(move |_, _, cx| {
-                        AppState::global(cx).update(cx, |s, cx| {
-                            if s.is_running(id) {
-                                s.stop_session(id, cx)
-                            } else {
-                                s.start_session(id, cx)
-                            }
-                        })
-                    }),
-            )
-            .child(
-                Button::new(("open", id.as_u128() as u64))
-                    .label("Open")
-                    .small()
-                    .on_click(move |_, _, cx| open_session_window(id, cx)),
-            )
-            .child(
-                Button::new(("rename", id.as_u128() as u64))
-                    .icon(gpui_kit::assets::IconName::Pencil)
-                    .small()
-                    .ghost()
-                    .tooltip("Rename")
-                    .on_click(move |_, window, cx| Self::rename(id, window, cx)),
-            )
-            .child(
-                Button::new(("dup", id.as_u128() as u64))
-                    .icon(IconName::Copy)
-                    .small()
-                    .ghost()
-                    .tooltip("Duplicate")
-                    .on_click(move |_, _, cx| {
-                        AppState::global(cx).update(cx, |s, cx| s.duplicate_session(id, cx))
-                    }),
-            )
-            .child(
-                Button::new(("del", id.as_u128() as u64))
-                    .icon(IconName::Delete)
-                    .small()
-                    .ghost()
-                    .disabled(running)
-                    .tooltip(if running { "Stop the session to delete it" } else { "Delete" })
-                    .on_click(move |_, window, cx| Self::delete(id, window, cx)),
-            )
-            .into_any_element()
+    fn open_menu(&mut self, id: SessionId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (m, sub) = menu::open(|cx| session_menu(id, cx), window, cx, |this, _| this.menu = None);
+        self.menu = Some((m, at, sub));
+        cx.notify();
     }
-}
 
-impl Render for SessionsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Title, how many sessions there are and run, settings and New session.
+    fn render_bar(&self, cards: &[Card], cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let state = AppState::global(cx);
-        let (ids, errors) = {
-            let s = state.read(cx);
-            (
-                s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
-                s.load_errors.clone(),
-            )
-        };
-        let rows: Vec<AnyElement> = ids.iter().map(|id| self.render_row(*id, cx)).collect();
-        v_flex()
-            .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+        let c = theme::console(cx);
+        let running = cards.iter().filter(|c| c.running).count();
+        TitleBar::new()
+            .h(px(BAR_H))
+            .pr(px(10.))
+            .bg(theme.title_bar)
             .child(
                 h_flex()
-                    .px_4()
-                    .py_3()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(div().flex_1().text_lg().font_weight(FontWeight::SEMIBOLD).child("Sessions"))
+                    .h_full()
+                    .flex_1()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .font_family(theme::CONDENSED)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(15.))
+                            .child("Sessions"),
+                    )
+                    .when(!cards.is_empty(), |d| d.child(Hint::new(plural(cards.len(), "session")).text_sm()))
+                    .when(running > 0, |d| {
+                        d.child(
+                            h_flex()
+                                .gap(px(6.))
+                                .child(div().size(px(7.)).rounded_full().bg(c.led_green))
+                                .child(Hint::new(format!("{running} running")).text_sm()),
+                        )
+                    })
+                    .child(div().flex_1())
                     .child(
                         Button::new("settings")
                             .icon(IconName::Settings)
+                            .small()
                             .ghost()
                             .tooltip("Settings")
                             .on_click(|_, window, cx| Self::settings(window, cx)),
                     )
                     .child(
-                        Button::new("new")
-                            .label("New Session")
-                            .icon(IconName::Plus)
-                            .primary()
+                        key_button("new", "New session", IconName::Plus, true, cx)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, _, cx| crate::new_session(cx)),
+                    ),
+            )
+    }
+
+    /// One session: LED, tape label and signal chain; the counter while it
+    /// runs, the takes while it does not; Start or Stop and the menu.
+    /// Clicking the card opens the session.
+    fn render_card(&self, card: Card, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let c = theme::console(cx);
+        let muted = theme.muted_foreground;
+        let offset = AppState::global(cx).read(cx).local_offset;
+        let id = card.id;
+        let key = id.as_u128() as u64;
+        let led = if !card.running {
+            c.led_off
+        } else if card.errors > 0 {
+            c.led_red
+        } else if card.waiting > 0 {
+            c.led_amber
+        } else {
+            c.led_green
+        };
+        let hover_line = theme::mix(c.module_line, theme.foreground, 0.25);
+        let side = if card.running {
+            let status = if card.errors > 0 {
+                format!("{} with errors", plural(card.errors, "module"))
+            } else if card.waiting > 0 {
+                format!("Waiting for {}", plural(card.waiting, "source"))
+            } else {
+                "Running".to_string()
+            };
+            v_flex()
+                .items_end()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(c.counter_bg)
+                        .border_1()
+                        .border_color(black())
+                        .font_family(theme.mono_font_family.clone())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.))
+                        .line_height(px(16.))
+                        .text_color(c.counter_text)
+                        .child(format_counter(card.seconds)),
+                )
+                .child(Hint::new(status))
+        } else {
+            match card.last_take {
+                None => v_flex().items_end().child(Hint::new("No takes yet")),
+                Some(t) => v_flex()
+                    .items_end()
+                    .gap(px(3.))
+                    .child(div().text_sm().child(plural(card.takes, "take")))
+                    .child(Hint::new(format!("last {}", when(t, offset)))),
+            }
+        };
+        h_flex()
+            .id(("session", key))
+            .gap(px(12.))
+            .pl(px(14.))
+            .pr(px(8.))
+            .py(px(12.))
+            .rounded(px(8.))
+            .bg(c.module)
+            .border_1()
+            .border_color(c.module_line)
+            .cursor_pointer()
+            .hover(move |d| d.border_color(hover_line))
+            .on_click(move |_, _, cx| open_session_window(id, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.open_menu(id, ev.position, window, cx)),
+            )
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(led))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(h_flex().min_w_0().child(theme::tape(card.name, false, &c).min_w_0().max_w(px(300.))))
+                    .child(chain(&card.sources, &card.outputs, muted, &c).text_color(theme.foreground.opacity(0.85))),
+            )
+            .child(side.flex_none())
+            .child(
+                transport_button(("run", key), if card.running { "Stop" } else { "Start" }, card.running, &c, theme.foreground)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| toggle_run(id, cx)),
+            )
+            .child(
+                icon_key(("more", key), IconName::Ellipsis, cx)
+                    .tooltip(|window, cx| Tooltip::new("More").build(window, cx))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(id, ev.position, window, cx);
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// An empty slot where the first card will be.
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let c = theme::console(cx);
+        let muted = theme.muted_foreground;
+        let example = [
+            Endpoint {
+                label: "Mic".into(),
+                app_icon: None,
+                icon: IconName::Mic.into(),
+                recorder: false,
+            },
+        ];
+        let take = [Endpoint {
+            label: "WAV 24-bit".into(),
+            app_icon: None,
+            icon: Lucide::CircleDot.into(),
+            recorder: true,
+        }];
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(18.))
+            .p(px(24.))
+            .child(
+                h_flex()
+                    .w(px(300.))
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(c.module_line)
+                    .child(div().size(px(8.)).flex_none().rounded_full().bg(c.led_off))
+                    .child(
+                        v_flex()
+                            .gap(px(8.))
+                            .opacity(0.6)
+                            .child(h_flex().child(theme::tape("Untitled", true, &c)))
+                            .child(chain(&example, &take, muted, &c).text_color(muted)),
                     ),
             )
             .child(
                 v_flex()
-                    .id("sessions")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .p_2()
-                    .gap_1()
-                    .when(ids.is_empty(), |d| {
-                        d.child(
-                            Empty::new()
-                                .border_0()
-                                .gap_2()
-                                .child(EmptyDescription::new().child("Create your first session"))
-                                .child(
-                                    EmptyContent::new().child(
-                                        Button::new("new-empty")
-                                            .label("New Session")
-                                            .primary()
-                                            .on_click(|_, _, cx| crate::new_session(cx)),
-                                    ),
-                                ),
-                        )
-                    })
-                    .children(rows),
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .font_family(theme::CONDENSED)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(17.))
+                            .child("No sessions yet"),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(340.))
+                            .text_sm()
+                            .text_center()
+                            .text_color(muted)
+                            .child("A session connects sources, such as an app or a microphone, to recorders and monitors."),
+                    ),
             )
+            .child(
+                key_button("new-empty", "New session", IconName::Plus, false, cx)
+                    .on_click(|_, _, cx| crate::new_session(cx)),
+            )
+    }
+}
+
+/// Right-click menu of a session card, also behind its ⋯ key.
+fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
+    let (name, detail, running) = {
+        let s = AppState::global(cx).read(cx);
+        let modules = s.session(id).map_or(0, |s| s.blocks.len());
+        let takes = s.library.items.iter().filter(|r| r.session_id == id).count();
+        (
+            s.session(id).map(|s| s.name.clone()).unwrap_or_default(),
+            format!("{} · {}", plural(modules, "module"), plural(takes, "take")),
+            s.is_running(id),
+        )
+    };
+    ConsoleMenu::new(name, Some(detail.into()), cx)
+        .entry(MenuEntry::new("Open", IconName::ExternalLink, move |_, cx| open_session_window(id, cx)).key("o", "O"))
+        .entry(
+            MenuEntry::new(
+                if running { "Stop" } else { "Start" },
+                if running { IconName::Square } else { IconName::Play },
+                move |_, cx| toggle_run(id, cx),
+            )
+            .key("s", "S"),
+        )
+        .separator()
+        .entry(
+            MenuEntry::new("Rename…", Lucide::Pencil, move |window, cx| SessionsWindow::rename(id, window, cx))
+                .key("r", "R"),
+        )
+        .entry(
+            MenuEntry::new("Duplicate", IconName::Copy, move |_, cx| {
+                AppState::global(cx).update(cx, |s, cx| s.duplicate_session(id, cx))
+            })
+            .key("d", "D"),
+        )
+        .separator()
+        .entry(
+            MenuEntry::new("Delete…", IconName::Delete, move |window, cx| SessionsWindow::delete(id, window, cx))
+                .key("backspace", "⌫")
+                .danger()
+                .disabled(running),
+        )
+}
+
+impl Render for SessionsWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let c = theme::console(cx);
+        let (ids, errors) = {
+            let s = AppState::global(cx).read(cx);
+            (
+                s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
+                s.load_errors.clone(),
+            )
+        };
+        let cards: Vec<Card> = ids.iter().filter_map(|id| card(*id, cx)).collect();
+        let bar = self.render_bar(&cards, cx).into_any_element();
+        let body = if cards.is_empty() {
+            self.render_empty(cx).into_any_element()
+        } else {
+            let rows: Vec<AnyElement> = cards.into_iter().map(|card| self.render_card(card, cx)).collect();
+            v_flex()
+                .id("sessions")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(12.))
+                .gap(px(8.))
+                .children(rows)
+                .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(bar)
+            .child(body)
             .when(!errors.is_empty(), |d| {
                 d.child(
                     v_flex()
-                        .p_3()
-                        .gap_1()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .gap(px(2.))
                         .border_t_1()
                         .border_color(theme.border)
+                        .bg(theme.title_bar)
                         .text_xs()
-                        .text_color(crate::ui::error_color())
-                        .child("Some session files could not be opened:")
-                        .children(errors),
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(c.record)
+                                .child("Some session files could not be opened:"),
+                        )
+                        .children(errors.into_iter().map(|e| div().text_color(theme.muted_foreground).child(e))),
                 )
             })
+            .children(self.menu.as_ref().map(|(m, at, _)| menu::overlay(m, *at)))
     }
 }

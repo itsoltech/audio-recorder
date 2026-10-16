@@ -12,7 +12,7 @@ mod volume;
 pub use bypass::Bypass;
 pub use compressor::Compressor;
 pub use denoise::Denoise;
-pub use eq::Eq5;
+pub use eq::{Eq5, response_db};
 pub use limiter::Limiter;
 pub use params::{ParamBank, ParamCodec, MAX_PARAMS};
 pub use volume::Volume;
@@ -85,6 +85,15 @@ pub struct Levels {
     pub clip: bool,
 }
 
+/// What a dynamics processor did in its last quantum, for the response
+/// graphs: the loudest level its detector saw (linear) and how far it
+/// turned the sound down (dB, zero or more).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Dynamics {
+    pub level: f32,
+    pub reduction_db: f32,
+}
+
 /// An in-place stereo processor.
 pub trait Processor: Send {
     /// Re-reads parameters; called once per quantum before `process` when
@@ -94,6 +103,11 @@ pub trait Processor: Send {
     /// Delay in samples added by the processor.
     fn latency(&self) -> usize {
         0
+    }
+    /// Detector level and gain reduction of the last quantum, for
+    /// processors that control level.
+    fn dynamics(&self) -> Option<Dynamics> {
+        None
     }
 }
 

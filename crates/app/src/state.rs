@@ -28,6 +28,10 @@ pub struct AppState {
     pub installed: Vec<ar_capture::AppInfo>,
     pub inputs: Vec<ar_capture::DeviceInfo>,
     pub outputs: Vec<ar_capture::DeviceInfo>,
+    /// Apps recording from the microphone, confirmed over two refreshes.
+    mic_users: HashSet<String>,
+    /// Refreshes in a row an app has differed from `mic_users`.
+    mic_changing: HashMap<String, u8>,
     icons: HashMap<String, Arc<Image>>,
     dirty: HashSet<SessionId>,
     save_task: Option<Task<()>>,
@@ -118,6 +122,8 @@ impl AppState {
             installed: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
+            mic_users: HashSet::new(),
+            mic_changing: HashMap::new(),
             icons: HashMap::new(),
             dirty: HashSet::new(),
             save_task: None,
@@ -144,6 +150,7 @@ impl AppState {
                     .await;
                 let alive = this.update(cx, |s, cx| {
                     s.add_icons(&apps);
+                    let calls = s.track_microphone(&apps);
                     let changed = s.inputs != inputs
                         || s.outputs != outputs
                         || s.apps.len() != apps.len()
@@ -154,9 +161,13 @@ impl AppState {
                     if changed {
                         cx.notify();
                     }
+                    calls
                 });
-                if alive.is_err() {
+                let Ok((started, stopped)) = alive else {
                     break;
+                };
+                if !started.is_empty() || !stopped.is_empty() {
+                    cx.update(|cx| crate::call_prompt::microphone_changed(started, stopped, cx));
                 }
                 cx.background_executor().timer(Duration::from_secs(3)).await;
             }
@@ -185,6 +196,46 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Apps that started and stopped using the microphone: a call starting
+    /// or ending. A change counts once it holds for two refreshes, so an
+    /// app that opens the microphone briefly (e.g. to list devices) does
+    /// not raise a suggestion.
+    fn track_microphone(&mut self, apps: &[ar_capture::AppInfo]) -> (Vec<ar_graph::AppRef>, Vec<String>) {
+        const HOLD: u8 = 2;
+        let now: HashMap<String, &ar_graph::AppRef> = apps
+            .iter()
+            .filter(|a| a.using_mic)
+            .map(|a| (crate::ui::app_key(&a.app), &a.app))
+            .collect();
+        let differing: HashSet<String> = now
+            .keys()
+            .filter(|k| !self.mic_users.contains(*k))
+            .chain(self.mic_users.iter().filter(|k| !now.contains_key(*k)))
+            .cloned()
+            .collect();
+        self.mic_changing.retain(|k, _| differing.contains(k));
+        let mut started = Vec::new();
+        let mut stopped = Vec::new();
+        for key in differing {
+            let count = self.mic_changing.entry(key.clone()).or_default();
+            *count += 1;
+            if *count < HOLD {
+                continue;
+            }
+            self.mic_changing.remove(&key);
+            if let Some(app) = now.get(&key) {
+                tracing::info!("{} started using the microphone", app.display_name);
+                self.mic_users.insert(key);
+                started.push((*app).clone());
+            } else {
+                tracing::info!("{key} stopped using the microphone");
+                self.mic_users.remove(&key);
+                stopped.push(key);
+            }
+        }
+        (started, stopped)
     }
 
     fn add_icons(&mut self, apps: &[ar_capture::AppInfo]) {

@@ -1,6 +1,6 @@
 use ar_graph::CompressorParams;
 
-use crate::{AudioBuf, ParamCodec, Processor, db_to_lin, lin_to_db, one_pole_coef};
+use crate::{AudioBuf, Dynamics, ParamCodec, Processor, db_to_lin, lin_to_db, one_pole_coef};
 
 /// Feed-forward compressor with a stereo-linked RMS detector and hard knee.
 pub struct Compressor {
@@ -12,6 +12,7 @@ pub struct Compressor {
     makeup_target: f32,
     env_sq: f32,
     smooth: f32,
+    last: Dynamics,
 }
 
 impl Compressor {
@@ -25,6 +26,7 @@ impl Compressor {
             makeup_target: 1.0,
             env_sq: 0.0,
             smooth: one_pole_coef(5.0),
+            last: Dynamics::default(),
         };
         c.apply(p);
         c.makeup = c.makeup_target;
@@ -45,7 +47,12 @@ impl Processor for Compressor {
         self.apply(&CompressorParams::decode(values));
     }
 
+    fn dynamics(&self) -> Option<Dynamics> {
+        Some(self.last)
+    }
+
     fn process(&mut self, buf: &mut AudioBuf) {
+        let mut last = Dynamics::default();
         let [l, r] = &mut buf.ch;
         for (a, b) in l.iter_mut().zip(r.iter_mut()) {
             let sq = 0.5 * (*a * *a + *b * *b);
@@ -66,6 +73,9 @@ impl Processor for Compressor {
             let g = db_to_lin(gain_db) * self.makeup;
             *a *= g;
             *b *= g;
+            last.level = last.level.max(self.env_sq.sqrt());
+            last.reduction_db = last.reduction_db.max(-gain_db);
         }
+        self.last = last;
     }
 }

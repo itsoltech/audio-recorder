@@ -1,42 +1,53 @@
-//! Shared look of blocks: colors, icons, subtitles and static warnings.
+//! Shared look of modules: status colors, icons, labels, subtitles and
+//! static warnings.
 
 use ar_graph::{AppRef, Block, BlockKind, ChannelSel, DeviceRef, Session};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{Icon, IconName, Sizable};
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
 use crate::state::AppState;
 
-pub fn block_color(active: bool) -> Hsla {
-    if active {
-        rgb(0x26a3dc).into()
-    } else {
-        rgb(0x7d8590).into()
-    }
-}
-
-pub fn block_header_color(active: bool) -> Hsla {
-    if active {
-        rgb(0x1785bd).into()
-    } else {
-        rgb(0x636b75).into()
-    }
-}
-
-pub fn wire_running_color() -> Hsla {
-    rgb(0x5cc4ee).into()
-}
-
 pub fn ok_color() -> Hsla {
-    rgb(0x3ccf6e).into()
+    rgb(0x3cc477).into()
 }
 
 pub fn warn_color() -> Hsla {
-    rgb(0xf5b82e).into()
+    rgb(0xf0a020).into()
 }
 
 pub fn error_color() -> Hsla {
     rgb(0xef4b4b).into()
+}
+
+/// Name written on the module when the user has not given one.
+pub fn default_label(block: &Block) -> String {
+    match &block.kind {
+        BlockKind::Application(p) => p
+            .app
+            .as_ref()
+            .map(|a| a.display_name.clone())
+            .unwrap_or_else(|| "App".into()),
+        BlockKind::SystemAudio => "System".into(),
+        BlockKind::InputDevice(_) => "Input".into(),
+        BlockKind::OutputDevice(_) => "Monitor".into(),
+        BlockKind::Volume(_) => "Gain".into(),
+        BlockKind::Meter => "Meter".into(),
+        BlockKind::Limiter(_) => "Limiter".into(),
+        BlockKind::Compressor(_) => "Comp".into(),
+        BlockKind::Eq5(_) => "EQ".into(),
+        BlockKind::SpeechDenoise(_) => "Denoise".into(),
+        BlockKind::Recorder(_) => "Take".into(),
+    }
+}
+
+/// Name on the module's tape label.
+pub fn block_label(block: &Block) -> String {
+    block
+        .name
+        .clone()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| default_label(block))
 }
 
 pub fn app_key(app: &AppRef) -> String {
@@ -55,11 +66,12 @@ fn device_name(dev: &DeviceRef, default: &str) -> String {
 
 pub fn block_subtitle(block: &Block, _cx: &App) -> String {
     match &block.kind {
-        BlockKind::Application(p) => p
-            .app
-            .as_ref()
-            .map(|a| a.display_name.clone())
-            .unwrap_or_else(|| "Choose an app".into()),
+        // The label already shows the app's name unless the user renamed it.
+        BlockKind::Application(p) => match &p.app {
+            Some(a) if block_label(block) != a.display_name => a.display_name.clone(),
+            Some(_) => block.kind.title().into(),
+            None => "Choose an app".into(),
+        },
         BlockKind::SystemAudio => "All system audio".into(),
         BlockKind::InputDevice(p) => {
             let ch = match p.channels {
@@ -77,7 +89,7 @@ pub fn block_subtitle(block: &Block, _cx: &App) -> String {
                 format!("{:+.1} dB", p.gain_db)
             }
         }
-        BlockKind::Meter => String::new(),
+        BlockKind::Meter => "Peak and RMS".into(),
         BlockKind::Limiter(p) => format!("Ceiling {:.1} dB", p.ceiling_db),
         BlockKind::Compressor(p) => format!("{:.1}:1 at {:.0} dB", p.ratio, p.threshold_db),
         BlockKind::Eq5(p) => {
@@ -113,17 +125,12 @@ pub fn kind_icon(kind: &BlockKind) -> Icon {
     icon
 }
 
-pub fn block_icon(block: &Block, cx: &App) -> AnyElement {
-    if let BlockKind::Application(p) = &block.kind
-        && let Some(app) = &p.app
-        && let Some(image) = AppState::global(cx).read(cx).app_icon(app)
-    {
-        return img(image).size(px(30.)).into_any_element();
-    }
-    kind_icon(&block.kind)
-        .large()
-        .text_color(white())
-        .into_any_element()
+/// Icon of the captured application, for Application modules.
+pub fn app_icon(block: &Block, cx: &App) -> Option<std::sync::Arc<Image>> {
+    let BlockKind::Application(p) = &block.kind else {
+        return None;
+    };
+    AppState::global(cx).read(cx).app_icon(p.app.as_ref()?)
 }
 
 /// Problems visible before the session runs.

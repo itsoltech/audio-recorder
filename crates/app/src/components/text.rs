@@ -127,7 +127,9 @@ impl RenderOnce for LabeledValue {
             .child(h_flex().gap_1().child(self.label).children(info))
             .child(
                 div()
-                    .text_color(cx.theme().muted_foreground)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(crate::theme::console(cx).value)
                     .child(self.value),
             )
     }

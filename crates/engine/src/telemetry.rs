@@ -36,6 +36,10 @@ pub struct BlockTelemetry {
     pub overruns: AtomicU32,
     /// Seconds of audio dropped by this block (e.g. disk full).
     pub dropped_frames: AtomicU64,
+    /// Detector level (linear) and gain reduction (dB) of a Compressor or
+    /// Limiter, the largest since the last read.
+    dyn_level: AtomicU32,
+    dyn_reduction: AtomicU32,
     /// Short label shown on the block, and the full message.
     message: std::sync::Mutex<(Option<&'static str>, Option<String>)>,
 }
@@ -50,6 +54,20 @@ impl BlockTelemetry {
         if l.clip {
             self.clip.store(true, Ordering::Relaxed);
         }
+    }
+
+    pub fn record_dynamics(&self, level: f32, reduction_db: f32) {
+        // Both are non-negative, so the bit patterns order like the values.
+        self.dyn_level.fetch_max(level.max(0.0).to_bits(), Ordering::Relaxed);
+        self.dyn_reduction.fetch_max(reduction_db.max(0.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// Detector level and gain reduction since the last call.
+    pub fn take_dynamics(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self.dyn_level.swap(0, Ordering::Relaxed)),
+            f32::from_bits(self.dyn_reduction.swap(0, Ordering::Relaxed)),
+        )
     }
 
     /// Returns levels since the last call and resets peak and clip.

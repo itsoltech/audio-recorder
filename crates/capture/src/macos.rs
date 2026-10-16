@@ -33,7 +33,8 @@ use objc2_core_audio::{
     kAudioHardwarePropertyProcessObjectList,
     kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
-    kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID, kAudioSubDeviceUIDKey,
+    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
+    kAudioProcessPropertyPID, kAudioSubDeviceUIDKey,
     kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::{
@@ -146,6 +147,7 @@ struct AudioProcess {
     pid: i32,
     bundle_id: Option<String>,
     running_output: bool,
+    running_input: bool,
 }
 
 fn audio_processes() -> Vec<AudioProcess> {
@@ -156,11 +158,13 @@ fn audio_processes() -> Vec<AudioProcess> {
             let pid: i32 = get_prop(object, kAudioProcessPropertyPID)?;
             let bundle_id = get_string(object, kAudioProcessPropertyBundleID).filter(|s| !s.is_empty());
             let running: u32 = get_prop(object, kAudioProcessPropertyIsRunningOutput).unwrap_or(0);
+            let input: u32 = get_prop(object, kAudioProcessPropertyIsRunningInput).unwrap_or(0);
             Some(AudioProcess {
                 object,
                 pid,
                 bundle_id,
                 running_output: running != 0,
+                running_input: input != 0,
             })
         })
         .collect()
@@ -385,6 +389,7 @@ fn installed_app(path: &Path) -> Option<AppInfo> {
         },
         icon_png,
         playing: false,
+        using_mic: false,
     })
 }
 
@@ -407,15 +412,17 @@ pub fn list_apps() -> Vec<AppInfo> {
     let procs = audio_processes();
     let mut out: Vec<AppInfo> = Vec::new();
     for r in apps.iter().filter(|r| r.regular && r.pid != own) {
-        let playing = procs.iter().any(|p| {
-            p.running_output
-                && (p.pid == r.pid
-                    || r.bundle_id.as_ref().is_some_and(|b| {
-                        p.bundle_id
-                            .as_ref()
-                            .is_some_and(|pb| pb == b || pb.starts_with(&format!("{b}.")))
-                    }))
-        });
+        // The app's own process and its helpers, which share its bundle id.
+        let belongs = |p: &&AudioProcess| {
+            p.pid == r.pid
+                || r.bundle_id.as_ref().is_some_and(|b| {
+                    p.bundle_id
+                        .as_ref()
+                        .is_some_and(|pb| pb == b || pb.starts_with(&format!("{b}.")))
+                })
+        };
+        let playing = procs.iter().filter(belongs).any(|p| p.running_output);
+        let using_mic = procs.iter().filter(belongs).any(|p| p.running_input);
         let key = r.bundle_id.clone().unwrap_or_else(|| r.name.clone());
         out.push(AppInfo {
             app: AppRef {
@@ -425,6 +432,7 @@ pub fn list_apps() -> Vec<AppInfo> {
             },
             icon_png: app_icon(r.pid, &key),
             playing,
+            using_mic,
         });
     }
     // Audio clients that are not regular apps (command-line tools).
@@ -459,6 +467,7 @@ pub fn list_apps() -> Vec<AppInfo> {
             },
             icon_png: None,
             playing: p.running_output,
+            using_mic: p.running_input,
         });
     }
     out.sort_by(|a, b| {

@@ -81,11 +81,51 @@ pub enum ThemePref {
     Dark,
 }
 
+/// Shape of the connections in the graph editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireStyle {
+    /// S-shaped curve.
+    #[default]
+    Curved,
+    /// Right angles with rounded corners.
+    Rounded,
+    /// Right angles.
+    Angled,
+    /// A straight line.
+    Straight,
+}
+
+impl WireStyle {
+    pub const ALL: [WireStyle; 4] = [Self::Curved, Self::Rounded, Self::Angled, Self::Straight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Curved => "Curved",
+            Self::Rounded => "Rounded",
+            Self::Angled => "Angled",
+            Self::Straight => "Straight",
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub recordings_folder: PathBuf,
     pub default_format: RecordFormat,
     pub theme: ThemePref,
+    /// Modules move in steps of the canvas grid.
+    #[serde(default = "yes")]
+    pub snap_to_grid: bool,
+    #[serde(default)]
+    pub wire_style: WireStyle,
+    /// Offer to start a session when an app it records starts a call.
+    #[serde(default = "yes")]
+    pub suggest_recording: bool,
 }
 
 impl Settings {
@@ -101,6 +141,9 @@ impl Settings {
                 recordings_folder: paths.default_recordings.clone(),
                 default_format: RecordFormat::default(),
                 theme: ThemePref::System,
+                snap_to_grid: true,
+                wire_style: WireStyle::default(),
+                suggest_recording: true,
             })
     }
 

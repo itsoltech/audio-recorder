@@ -169,6 +169,9 @@ impl Engine {
                     }
                     bypass.set_enabled(params.enabled());
                     bypass.process(&mut self.scratch);
+                    if let Some(d) = bypass.dynamics() {
+                        node.telemetry.record_dynamics(d.level, d.reduction_db);
+                    }
                 }
                 BlockRuntime::Meter => {}
                 BlockRuntime::Output(writer) => writer.write(&self.scratch),

@@ -1,17 +1,23 @@
 mod app_picker;
 mod assets;
+mod call_prompt;
 mod components;
 mod editor;
+mod graphs;
 mod help;
 mod inspector;
+mod layout;
 mod live;
+mod motion;
 mod player;
 mod recordings;
 mod runtime;
 mod session_window;
 mod sessions_window;
 mod state;
+mod theme;
 mod ui;
+mod wires;
 
 use std::sync::Mutex;
 
@@ -69,18 +75,21 @@ fn open_sessions_window(cx: &mut App) {
     {
         return;
     }
+    let bar = sessions_window::BAR_H;
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("audio-recorder".into()),
-            ..Default::default()
+            title: Some("Sessions".into()),
+            appears_transparent: true,
+            // Centered in the title bar.
+            traffic_light_position: Some(point(px(14.), px((bar - 14.) / 2.))),
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(620.), px(520.)),
+            size(px(700.), px(540.)),
             cx,
         ))),
-        window_min_size: Some(size(px(480.), px(360.))),
-        ..Default::default()
+        window_min_size: Some(size(px(560.), px(380.))),
+        ..gpui_kit::component::TitleBar::window_options()
     };
     let result = gpui_kit::open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
@@ -152,6 +161,7 @@ fn main() {
     app.run(move |cx| {
             let _lock = &instance_lock;
             gpui_kit::init(cx);
+            theme::install(cx);
             if let Some(secs) = selftest_secs {
                 selftest(secs, cx);
                 return;
@@ -222,8 +232,13 @@ fn selftest(secs: u64, cx: &mut App) {
         ar_capture::audio_capture_permission(),
         ar_capture::microphone_permission()
     );
-    for a in ar_capture::list_apps().iter().filter(|a| a.playing) {
-        tracing::info!("selftest: playing now: {}", a.app.display_name);
+    for a in ar_capture::list_apps() {
+        if a.playing {
+            tracing::info!("selftest: playing now: {}", a.app.display_name);
+        }
+        if a.using_mic {
+            tracing::info!("selftest: using the microphone now: {}", a.app.display_name);
+        }
     }
     let mut session = Session::new("selftest");
     let source = match std::env::var("AR_SELFTEST_APP") {

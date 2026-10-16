@@ -49,6 +49,9 @@ pub struct AppInfo {
     pub icon_png: Option<Arc<Vec<u8>>>,
     /// True when one of the app's processes is currently playing audio.
     pub playing: bool,
+    /// True when one of the app's processes is recording from an input,
+    /// e.g. during a call.
+    pub using_mic: bool,
 }
 
 /// A running capture. Dropping it stops the capture.

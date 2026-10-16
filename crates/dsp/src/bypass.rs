@@ -38,6 +38,11 @@ impl Bypass {
         self.inner.set_params(values);
     }
 
+    /// The processor's dynamics while it is switched on.
+    pub fn dynamics(&self) -> Option<crate::Dynamics> {
+        self.inner.dynamics().filter(|_| self.enabled)
+    }
+
     pub fn process(&mut self, buf: &mut AudioBuf) {
         // Delayed dry copy.
         for i in 0..QUANTUM {

@@ -7,22 +7,25 @@ use ar_graph::{
     BlockId, BlockKind, BlockRole, ChannelSel, DeviceRef, InputDeviceParams, OutputDeviceParams,
     RecordChannels, RecordFormat, SessionId,
 };
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::empty::{Empty, EmptyDescription};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_picker::{AppPicker, SelectedApp};
+use crate::graphs::{self, ResponseGraph};
 use crate::components::{
     ChoiceButtons, Hint, InfoTip, LabeledValue, LevelBar, OptionRow, SectionTitle, dialogs,
 };
 use crate::help;
 use crate::live::{SessionLive, meter_pos};
 use crate::state::AppState;
+use crate::theme;
 use crate::ui;
 
 type Apply = Rc<dyn Fn(&mut BlockKind, f32)>;
@@ -57,9 +60,20 @@ pub struct Inspector {
     template: Option<Entity<InputState>>,
     /// Filter of the application picker.
     app_query: Option<Entity<InputState>>,
+    /// The module's own name.
+    label: Option<Entity<InputState>>,
+    /// Response graphs shown large, in a wider inspector.
+    expanded: bool,
     _subs: Vec<Subscription>,
     _base: Vec<Subscription>,
 }
+
+pub enum InspectorEvent {
+    /// `wants_wide` changed.
+    WidthChanged,
+}
+
+impl EventEmitter<InspectorEvent> for Inspector {}
 
 fn db(v: f32) -> String {
     format!("{v:+.1} dB")
@@ -101,9 +115,54 @@ impl Inspector {
             sliders: Vec::new(),
             template: None,
             app_query: None,
+            label: None,
+            expanded: false,
             _subs: Vec::new(),
             _base: base,
         }
+    }
+
+    /// True while a module with a graph is shown and the graph is expanded.
+    pub fn wants_wide(&self, cx: &App) -> bool {
+        self.expanded && self.kind(cx).is_some_and(|k| graphs::has_graph(&k))
+    }
+
+    /// Transfer curve or frequency response, with Expand.
+    fn render_graph(&self, kind: &BlockKind, block: BlockId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let live = self.live.read(cx).block(block).cloned();
+        let Some(graph) = ResponseGraph::new(kind, live.as_ref()) else {
+            return Vec::new();
+        };
+        let expanded = self.expanded;
+        let help = if matches!(kind, BlockKind::Eq5(_)) { help::GRAPH_EQ } else { help::GRAPH_DYNAMICS };
+        let mut out = vec![
+            h_flex()
+                .pt_3()
+                .pb_1()
+                .child(SectionTitle::new("Response").help(help))
+                .child(div().flex_1())
+                .child(
+                    Button::new("graph-expand")
+                        .icon(Icon::new(if expanded { Lucide::Minimize2 } else { Lucide::Maximize2 }))
+                        .xsmall()
+                        .ghost()
+                        .tooltip(if expanded { "Narrow the inspector" } else { "Widen the inspector" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.expanded = !this.expanded;
+                            cx.emit(InspectorEvent::WidthChanged);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            graph
+                .labels(true)
+                .h(px(if expanded { 340. } else { 200. }))
+                .into_any_element(),
+        ];
+        if let Some(text) = graphs::reduction_text(kind, live.as_ref()) {
+            out.push(LabeledValue::new("Gain reduction", text).pt_1().into_any_element());
+        }
+        out
     }
 
     fn kind(&self, cx: &App) -> Option<BlockKind> {
@@ -172,10 +231,33 @@ impl Inspector {
         self._subs.clear();
         self.template = None;
         self.app_query = None;
+        self.label = None;
         let Some(kind) = self.kind(cx) else {
             cx.notify();
             return;
         };
+        if let Some(b) = block.and_then(|id| AppState::global(cx).read(cx).session(self.session)?.block(id).cloned()) {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(ui::default_label(&b))
+                    .default_value(b.name.clone().unwrap_or_default())
+            });
+            let (session, id) = (self.session, b.id);
+            self._subs.push(cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
+                if !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let value = input.read(cx).value().trim().to_string();
+                AppState::global(cx).update(cx, |s, cx| {
+                    s.update_session(session, cx, |sess| {
+                        if let Some(b) = sess.block_mut(id) {
+                            b.name = (!value.is_empty()).then_some(value);
+                        }
+                    })
+                });
+            }));
+            self.label = Some(input);
+        }
         match kind {
             BlockKind::Application(_) => {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search applications"));
@@ -423,6 +505,7 @@ impl Inspector {
                 }
             }
             BlockKind::Limiter(_) | BlockKind::Compressor(_) | BlockKind::Eq5(_) | BlockKind::SpeechDenoise(_) => {
+                out.extend(self.render_graph(kind, block, cx));
                 out.push(section("Parameters").into_any_element());
                 out.extend(self.render_sliders());
             }
@@ -619,7 +702,7 @@ impl Render for Inspector {
                 .size_full()
                 .border_0()
                 .p_4()
-                .child(EmptyDescription::new().child("Select a block to see its settings"))
+                .child(EmptyDescription::new().child("Select a module to see its settings"))
                 .into_any_element();
         };
         let live = self.live.read(cx).block(block.id).cloned();
@@ -648,8 +731,8 @@ impl Render for Inspector {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(ui::kind_icon(&block.kind).text_color(theme.foreground))
-                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(block.kind.title()))
+                    .child(theme::tape(ui::block_label(&block), processor && !enabled, &theme::console(cx)))
+                    .child(div().flex_1())
                     .child(
                         InfoTip::paragraphs("block-help", help::block(&block.kind).iter().copied())
                             .title(block.kind.title()),
@@ -658,12 +741,19 @@ impl Render for Inspector {
             .child(
                 h_flex()
                     .gap_2()
-                    .text_sm()
+                    .pt_1()
+                    .child(
+                        div()
+                            .font_family(theme::CONDENSED)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_sm()
+                            .child(block.kind.title()),
+                    )
                     .child(Hint::new(state_label).text_sm())
                     .when(processor, |d| {
                         d.child(div().flex_1()).child(
                             Switch::new("enabled")
-                                .label(if enabled { "On" } else { "Off" })
+                                .label(if enabled { "Active" } else { "Bypassed" })
                                 .checked(enabled)
                                 .on_change(move |checked, _, cx| {
                                     AppState::global(cx)
@@ -690,6 +780,9 @@ impl Render for Inspector {
                         .small()
                         .on_click(move |_, _, cx| cx.open_url(ar_capture::privacy_settings_url(mic))),
                 )
+            })
+            .when_some(self.label.clone(), |d, input| {
+                d.child(section("Label").help(help::LABEL)).child(Input::new(&input).small())
             })
             .children(body)
             .into_any_element()

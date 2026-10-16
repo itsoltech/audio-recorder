@@ -1,6 +1,6 @@
 use ar_graph::LimiterParams;
 
-use crate::{AudioBuf, ParamCodec, Processor, SAMPLE_RATE, db_to_lin, one_pole_coef};
+use crate::{AudioBuf, Dynamics, ParamCodec, Processor, SAMPLE_RATE, db_to_lin, lin_to_db, one_pole_coef};
 
 /// Look-ahead brickwall limiter. The input is raised by
 /// `ceiling - threshold`; the gain computed from the look-ahead window keeps
@@ -18,6 +18,7 @@ pub struct Limiter {
     hold_sum: f32,
     pos: usize,
     smooth: f32,
+    last: Dynamics,
 }
 
 const LOOKAHEAD: usize = (SAMPLE_RATE as usize * 3) / 2000; // 1.5 ms
@@ -36,6 +37,7 @@ impl Limiter {
             hold_sum: LOOKAHEAD as f32,
             pos: 0,
             smooth: one_pole_coef(5.0),
+            last: Dynamics::default(),
         };
         l.apply(p);
         l.pre_gain = l.pre_target;
@@ -60,9 +62,17 @@ impl Processor for Limiter {
         LOOKAHEAD - 1
     }
 
+    fn dynamics(&self) -> Option<Dynamics> {
+        Some(self.last)
+    }
+
     fn process(&mut self, buf: &mut AudioBuf) {
         let n = LOOKAHEAD;
+        let mut last = Dynamics::default();
+        let mut min_gain = 1.0f32;
         for i in 0..buf.ch[0].len() {
+            // The input before the Threshold gain, as the graph's x axis.
+            last.level = last.level.max(buf.ch[0][i].abs().max(buf.ch[1][i].abs()));
             self.pre_gain += (self.pre_target - self.pre_gain) * self.smooth;
             let l = buf.ch[0][i] * self.pre_gain;
             let r = buf.ch[1][i] * self.pre_gain;
@@ -83,6 +93,7 @@ impl Processor for Limiter {
             self.hold_sum += held - self.hold[self.pos];
             self.hold[self.pos] = held;
             let gain = (self.hold_sum / n as f32).min(1.0);
+            min_gain = min_gain.min(gain);
 
             let next = (self.pos + 1) % n;
             let dl = self.delay[0][next];
@@ -94,5 +105,7 @@ impl Processor for Limiter {
             buf.ch[0][i] = (dl * gain).clamp(-self.ceiling, self.ceiling);
             buf.ch[1][i] = (dr * gain).clamp(-self.ceiling, self.ceiling);
         }
+        last.reduction_db = -lin_to_db(min_gain);
+        self.last = last;
     }
 }

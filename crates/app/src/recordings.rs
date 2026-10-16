@@ -1,5 +1,6 @@
-//! Recordings tab: recordings of a session with waveform, playback, rename,
-//! reveal and delete.
+//! Takes of a session: list with waveform, playback, rename, reveal and
+//! delete, and compact chips for the drawer header. Both have the same
+//! context menu.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,13 +16,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use uuid::Uuid;
 
+use crate::components::menu::{self, ConsoleMenu, MenuEntry};
 use crate::components::{Hint, Waveform, dialogs};
+use crate::theme;
 use crate::live::format_clock;
 use crate::state::AppState;
 
 pub struct RecordingsPanel {
     session: SessionId,
     peaks: HashMap<Uuid, Arc<Vec<(f32, f32)>>>,
+    /// The open right-click menu and where it was opened.
+    menu: Option<(Entity<ConsoleMenu>, Point<Pixels>, Subscription)>,
     _tick: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -48,6 +53,7 @@ impl RecordingsPanel {
         Self {
             session,
             peaks: HashMap::new(),
+            menu: None,
             _tick: tick,
             _subs: subs,
         }
@@ -68,36 +74,10 @@ impl RecordingsPanel {
         p
     }
 
-    fn rename(entry: &RecordingEntry, window: &mut Window, cx: &mut App) {
-        let id = entry.id;
-        dialogs::rename(window, cx, "Rename recording", entry.title(), move |name, window, cx| {
-            let res = AppState::global(cx).update(cx, |s, cx| {
-                let r = s.library.rename(id, &name);
-                cx.notify();
-                r
-            });
-            if let Err(e) = res {
-                window.push_notification((NotificationType::Error, e.to_string()), cx);
-            }
-        });
-    }
-
-    fn delete(entry: &RecordingEntry, window: &mut Window, cx: &mut App) {
-        let id = entry.id;
-        let message = format!("Move “{}” to Trash?", entry.title());
-        dialogs::confirm(window, cx, "Delete recording", message, "Move to Trash", move |window, cx| {
-            let res = AppState::global(cx).update(cx, |s, cx| {
-                if s.player.is_active(id) {
-                    s.player.stop();
-                }
-                let r = s.library.trash(id);
-                cx.notify();
-                r
-            });
-            if let Err(e) = res {
-                window.push_notification((NotificationType::Error, e.to_string()), cx);
-            }
-        });
+    fn open_menu(&mut self, entry: RecordingEntry, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (m, sub) = menu::open(|cx| take_menu(&entry, cx), window, cx, |this, _| this.menu = None);
+        self.menu = Some((m, at, sub));
+        cx.notify();
     }
 
     fn render_row(&mut self, entry: RecordingEntry, cx: &mut Context<Self>) -> AnyElement {
@@ -116,7 +96,7 @@ impl RecordingsPanel {
             _ => None,
         };
         let wave_color = theme.foreground.opacity(0.7);
-        let played_color = crate::ui::block_color(true);
+        let played_color = crate::theme::console(cx).led_amber;
         let path = entry.path.clone();
         let path_seek = entry.path.clone();
         let status: Option<(&str, Hsla)> = if missing {
@@ -130,6 +110,7 @@ impl RecordingsPanel {
         };
         let entry_rename = entry.clone();
         let entry_delete = entry.clone();
+        let entry_menu = entry.clone();
         let date = entry
             .started_at
             .to_offset(state.read(cx).local_offset)
@@ -165,16 +146,7 @@ impl RecordingsPanel {
                             .xsmall()
                             .ghost()
                             .disabled(missing)
-                            .on_click(move |_, window, cx| {
-                                let res = AppState::global(cx).update(cx, |s, cx| {
-                                    let r = s.player.toggle(id, &path);
-                                    cx.notify();
-                                    r
-                                });
-                                if let Err(e) = res {
-                                    window.push_notification((NotificationType::Error, format!("Cannot play: {e}")), cx);
-                                }
-                            }),
+                            .on_click(move |_, window, cx| toggle_play(id, &path, window, cx)),
                     )
                     .child(Hint::new(format_clock(position.unwrap_or(0.0))).w(px(34.)))
                     .child(
@@ -206,7 +178,7 @@ impl RecordingsPanel {
                             .icon(IconName::FolderOpen)
                             .xsmall()
                             .ghost()
-                            .tooltip("Show in folder")
+                            .tooltip(REVEAL)
                             .disabled(missing)
                             .on_click({
                                 let p = entry.path.clone();
@@ -220,7 +192,7 @@ impl RecordingsPanel {
                             .ghost()
                             .tooltip("Rename")
                             .disabled(missing)
-                            .on_click(move |_, window, cx| Self::rename(&entry_rename, window, cx)),
+                            .on_click(move |_, window, cx| rename_take(&entry_rename, window, cx)),
                     )
                     .child(
                         Button::new(("delete", id.as_u128() as u64))
@@ -228,11 +200,164 @@ impl RecordingsPanel {
                             .xsmall()
                             .ghost()
                             .tooltip("Move to Trash")
-                            .on_click(move |_, window, cx| Self::delete(&entry_delete, window, cx)),
+                            .on_click(move |_, window, cx| delete_take(&entry_delete, window, cx)),
                     ),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_menu(entry_menu.clone(), ev.position, window, cx)
+                }),
             )
             .into_any_element()
     }
+}
+
+/// Opens the take's folder in the file manager.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(target_os = "windows") {
+    "Show in Explorer"
+} else {
+    "Show in Folder"
+};
+
+fn rename_take(entry: &RecordingEntry, window: &mut Window, cx: &mut App) {
+    let id = entry.id;
+    dialogs::rename(window, cx, "Rename take", entry.title(), move |name, window, cx| {
+        let res = AppState::global(cx).update(cx, |s, cx| {
+            let r = s.library.rename(id, &name);
+            cx.notify();
+            r
+        });
+        if let Err(e) = res {
+            window.push_notification((NotificationType::Error, e.to_string()), cx);
+        }
+    });
+}
+
+fn delete_take(entry: &RecordingEntry, window: &mut Window, cx: &mut App) {
+    let id = entry.id;
+    let message = format!("Move “{}” to Trash?", entry.title());
+    dialogs::confirm(window, cx, "Delete take", message, "Move to Trash", move |window, cx| {
+        let res = AppState::global(cx).update(cx, |s, cx| {
+            if s.player.is_active(id) {
+                s.player.stop();
+            }
+            let r = s.library.trash(id);
+            cx.notify();
+            r
+        });
+        if let Err(e) = res {
+            window.push_notification((NotificationType::Error, e.to_string()), cx);
+        }
+    });
+}
+
+/// Right-click menu of a take, in the list and on the drawer chips.
+pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
+    let id = entry.id;
+    let missing = entry.is_missing();
+    let playing = AppState::global(cx).read(cx).player.is_playing(id);
+    let mut detail = vec![
+        entry.duration_ms.map(|d| format_clock(d as f64 / 1000.0)).unwrap_or_else(|| "—".into()),
+        entry.format.label().to_string(),
+    ];
+    if missing {
+        detail.push("Missing".into());
+    } else if entry.status == RecordingStatus::Recovered {
+        detail.push("Recovered".into());
+    }
+    let (play_path, reveal_path) = (entry.path.clone(), entry.path.clone());
+    let (to_rename, to_delete) = (entry.clone(), entry.clone());
+    ConsoleMenu::new(entry.title(), Some(detail.join(" · ").into()), cx)
+        .entry(
+            MenuEntry::new(
+                if playing { "Pause" } else { "Play" },
+                if playing { IconName::Pause } else { IconName::Play },
+                move |window, cx| toggle_play(id, &play_path, window, cx),
+            )
+            .key("p", "P")
+            .disabled(missing),
+        )
+        .entry(
+            MenuEntry::new(REVEAL, IconName::FolderOpen, move |_, cx| cx.reveal_path(&reveal_path))
+                .key("f", "F")
+                .disabled(missing),
+        )
+        .entry(
+            MenuEntry::new("Rename…", gpui_kit::assets::IconName::Pencil, move |window, cx| {
+                rename_take(&to_rename, window, cx)
+            })
+            .key("r", "R")
+            .disabled(missing),
+        )
+        .separator()
+        .entry(
+            MenuEntry::new("Move to Trash…", IconName::Delete, move |window, cx| {
+                delete_take(&to_delete, window, cx)
+            })
+            .key("backspace", "⌫")
+            .danger(),
+        )
+}
+
+/// Starts or pauses playback of a take.
+fn toggle_play(id: Uuid, path: &std::path::Path, window: &mut Window, cx: &mut App) {
+    let res = AppState::global(cx).update(cx, |s, cx| {
+        let r = s.player.toggle(id, path);
+        cx.notify();
+        r
+    });
+    if let Err(e) = res {
+        window.push_notification((NotificationType::Error, format!("Cannot play: {e}")), cx);
+    }
+}
+
+/// A take in the drawer header: play button, title and length;
+/// `on_menu` opens its right-click menu.
+pub fn take_chip(
+    entry: &RecordingEntry,
+    cx: &App,
+    on_menu: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let id = entry.id;
+    let playing = AppState::global(cx).read(cx).player.is_playing(id);
+    let path = entry.path.clone();
+    let length = entry
+        .duration_ms
+        .map(|d| format_clock(d as f64 / 1000.0))
+        .unwrap_or_else(|| "—".into());
+    let c = theme::console(cx);
+    h_flex()
+        .id(("chip", id.as_u128() as u64))
+        .gap_2()
+        .h(px(32.))
+        .pl_1()
+        .pr_3()
+        .rounded(px(6.))
+        .bg(c.module)
+        .border_1()
+        .border_color(c.module_line)
+        .child(
+            Button::new(("chip-play", id.as_u128() as u64))
+                .icon(if playing { IconName::Pause } else { IconName::Play })
+                .xsmall()
+                .ghost()
+                .disabled(entry.is_missing())
+                .on_click(move |_, window, cx| toggle_play(id, &path, window, cx)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .max_w(px(170.))
+                .truncate()
+                .child(entry.title()),
+        )
+        .child(Hint::new(length).font_family(cx.theme().mono_font_family.clone()))
+        .on_mouse_down(MouseButton::Right, on_menu)
+        .into_any_element()
 }
 
 impl Render for RecordingsPanel {
@@ -242,7 +367,7 @@ impl Render for RecordingsPanel {
             return Empty::new()
                 .size_full()
                 .border_0()
-                .child(EmptyDescription::new().child("No recordings yet"))
+                .child(EmptyDescription::new().child("No takes yet"))
                 .into_any_element();
         }
         let rows: Vec<AnyElement> = entries.into_iter().map(|e| self.render_row(e, cx)).collect();
@@ -253,6 +378,7 @@ impl Render for RecordingsPanel {
             .p_2()
             .gap_2()
             .children(rows)
+            .children(self.menu.as_ref().map(|(m, at, _)| menu::overlay(m, *at)))
             .into_any_element()
     }
 }

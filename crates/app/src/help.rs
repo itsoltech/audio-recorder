@@ -7,23 +7,23 @@ use ar_graph::{BlockKind, EqBandKind};
 pub fn block(kind: &BlockKind) -> &'static [&'static str] {
     match kind {
         BlockKind::Application(_) => &[
-            "Captures the audio of one application, apart from everything else the system plays. The application keeps playing as usual; this block takes a copy.",
-            "The application does not have to be running. While it is closed the block shows Not running, and capture starts by itself once it opens and plays audio.",
+            "Captures the audio of one application, apart from everything else the system plays. The application keeps playing as usual; this module takes a copy.",
+            "The application does not have to be running. While it is closed the module shows Not running, and capture starts by itself once it opens and plays audio.",
             "Choosing another application takes effect after restarting the session.",
         ],
         BlockKind::SystemAudio => &[
-            "Captures everything the system plays, except the sound of this app itself (Output Device blocks and playback in the Recordings tab), so it cannot record itself in a loop.",
+            "Captures everything the system plays, except the sound of this app itself (Monitor modules and playback of takes), so it cannot record itself in a loop.",
         ],
         BlockKind::InputDevice(_) => &[
             "Records a microphone or an audio interface. Default System Input follows the input selected in System Settings.",
-            "If a microphone also goes to an Output Device, use headphones: speakers feed back into the microphone.",
+            "If a microphone also goes to a Monitor, use headphones: speakers feed back into the microphone.",
         ],
         BlockKind::OutputDevice(_) => &[
             "Plays what reaches it, so you can listen to the processed sound. Default System Output follows the output selected in System Settings.",
             "Monitoring a microphone through speakers causes feedback. Use headphones.",
         ],
         BlockKind::Volume(_) => &[
-            "Raises or lowers the level. Use it to balance several sources that go into one Recorder, for example to put music under a voice.",
+            "Raises or lowers the level. Use it to balance several sources that go into one File Recorder, for example to put music under a voice.",
             "Above 0 dB peaks can go over the maximum level; put a Limiter after it.",
         ],
         BlockKind::Meter => &[
@@ -35,13 +35,13 @@ pub fn block(kind: &BlockKind) -> &'static [&'static str] {
             "Keeps every sample below the Ceiling. It looks 1.5 ms ahead, so no peak gets through.",
             "Threshold is not where limiting starts: the sound is first raised by Ceiling minus Threshold. Threshold -10 dB with Ceiling -1 dB makes everything 9 dB louder and holds back what would go over -1 dB.",
             "As a safety net only, set Threshold equal to Ceiling. To make the sound louder, lower Threshold a few dB at a time; beyond about 6 dB it starts to sound flat.",
-            "Place it last, right before the Recorder.",
+            "Place it last, right before the File Recorder.",
         ],
         BlockKind::Compressor(_) => &[
             "Evens out loudness: it turns down whatever is louder than the Threshold and leaves quieter parts alone. It follows the average (RMS) level, not single peaks.",
             "A starting point for voice: Threshold -24 dB, Ratio 3:1, Attack 10 ms, Release 150 ms, Makeup gain +6 dB.",
             "Put Speech Denoise before it, because compression also raises the background noise in pauses, and a Limiter after it.",
-            "Switch the block off and on to compare; match the loudness with Makeup gain.",
+            "Bypass the module and turn it back on to compare; match the loudness with Makeup gain.",
         ],
         BlockKind::Eq5(_) => &[
             "Raises or lowers ranges of frequencies in five bands. A band at 0 dB gain is off.",
@@ -55,11 +55,16 @@ pub fn block(kind: &BlockKind) -> &'static [&'static str] {
             "Put it first, before the Compressor. It delays the sound by 10 ms.",
         ],
         BlockKind::Recorder(_) => &[
-            "Writes what reaches it to a file. When several blocks connect to it, their sound is mixed.",
-            "A recording interrupted by a crash or power loss is repaired the next time the app starts and shows up as Recovered.",
+            "Writes what reaches it to a file, one take each time the session starts. When several modules connect to it, their sound is mixed.",
+            "A take interrupted by a crash or power loss is repaired the next time the app starts and shows up as Recovered.",
         ],
     }
 }
+
+pub const GRAPH_DYNAMICS: &str = "Input level across, output level up, in dB. The thin diagonal is no change; where the curve bends away from it the module turns the sound down. The green dot is the sound now, and the bar at the right edge shows how far it is turned down.";
+pub const GRAPH_EQ: &str = "Gain at each frequency, from 20 Hz on the left to 20 kHz on the right, as the five bands add up. The dots are the bands; a filled dot is a band that changes the sound.";
+
+pub const LABEL: &str = "Name written on the module, for example Mic or Kasia. Leave it empty to use the default.";
 
 pub const VOLUME_GAIN: &str =
     "Level change. -6 dB halves the amplitude; about -10 dB sounds half as loud.";

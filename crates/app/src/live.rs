@@ -21,6 +21,10 @@ pub struct BlockLiveView {
     pub label: Option<&'static str>,
     pub message: Option<String>,
     pub underruns: u32,
+    /// Compressor and Limiter: detector level (linear) and gain reduction
+    /// (dB), falling back slowly like the meters.
+    pub dyn_level: f32,
+    pub reduction_db: f32,
 }
 
 impl BlockLiveView {
@@ -34,7 +38,6 @@ pub struct SessionLive {
     pub running: bool,
     pub seconds: f64,
     pub blocks: HashMap<BlockId, BlockLiveView>,
-    pub phase: f32,
     _task: Option<Task<()>>,
 }
 
@@ -55,7 +58,6 @@ impl SessionLive {
             running: false,
             seconds: 0.0,
             blocks: HashMap::new(),
-            phase: 0.0,
             _task: Some(task),
         }
     }
@@ -77,7 +79,6 @@ impl SessionLive {
         };
         self.running = true;
         self.seconds = rt.seconds();
-        self.phase = (self.phase + 0.033) % 1.0;
         let now = Instant::now();
         for (id, live) in &rt.blocks {
             let levels = live.telemetry.take_levels();
@@ -88,6 +89,10 @@ impl SessionLive {
                 v.peak[c] = levels.peak[c].max(fallen);
                 v.rms[c] = levels.rms[c];
             }
+            let (level, reduction) = live.telemetry.take_dynamics();
+            v.dyn_level = level.max(v.dyn_level * 0.86);
+            // Releases at about 20 dB per second.
+            v.reduction_db = reduction.max(v.reduction_db - 0.66);
             if levels.clip {
                 v.clip_until = Some(now + Duration::from_millis(1500));
             }
@@ -110,6 +115,12 @@ pub fn format_clock(seconds: f64) -> String {
     } else {
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// Session time as on a tape counter: hours, minutes and seconds.
+pub fn format_counter(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
 /// Meter position (0..1) of a linear level on a -60..0 dB scale.

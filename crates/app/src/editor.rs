@@ -1,23 +1,61 @@
-//! Block graph editor: blocks positioned on a pannable canvas, connected by
-//! Bézier wires drawn with GPUI paths.
+//! Module graph editor: modules positioned on a pannable canvas, connected
+//! by Bézier wires drawn with GPUI paths.
+
+use std::collections::HashMap;
 
 use ar_engine::BlockState;
 use ar_graph::{Block, BlockId, BlockKind, BlockRole, Session, SessionId};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
-use gpui_kit::*;
-use gpui_kit::prelude::FluentBuilder as _;
-
+use ar_library::WireStyle;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::empty::{Empty, EmptyDescription};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 
-use crate::components::{LevelBar, StatusDot};
+use crate::graphs;
+use crate::layout::{self, Grid};
 use crate::live::{SessionLive, meter_pos};
+use crate::motion::{self, Tween};
 use crate::state::AppState;
+use crate::theme::{self, Console};
 use crate::ui;
+use crate::wires::Wire;
 
-pub const BLOCK_W: f32 = 132.0;
-pub const BLOCK_H: f32 = 108.0;
+pub const BLOCK_W: f32 = 176.0;
+pub const BLOCK_H: f32 = 70.0;
 const PORT: f32 = 12.0;
+/// Segments of the LED ladder meter on a module.
+const LEDS: usize = 12;
+/// Spacing of the canvas dot grid; snapped modules sit on its dots.
+const GRID: f32 = 20.0;
+/// Column and row pitch of automatic arrangement, in whole grid steps.
+const ARRANGE: Grid = Grid {
+    column: 13.0 * GRID,
+    gap: 30.0,
+    step: GRID,
+};
+/// Extra height of a module that shows its response graph.
+const PREVIEW_H: f32 = 100.0;
+/// Space kept around the modules when they do not fit the view.
+const VIEW_MARGIN: f32 = 40.0;
+/// How far the pointer travels before a press on a module becomes a move.
+const DRAG_START: f32 = 3.0;
+
+/// Height of a module on the canvas.
+fn block_h(block: &Block) -> f32 {
+    if block.expanded && graphs::has_graph(&block.kind) {
+        BLOCK_H + PREVIEW_H
+    } else {
+        BLOCK_H
+    }
+}
+
+fn snap(v: f32) -> f32 {
+    (v / GRID).round() * GRID
+}
 
 actions!(graph_editor, [DeleteSelection, ClearSelection]);
 
@@ -41,6 +79,9 @@ enum Drag {
     Move {
         block: BlockId,
         grab: Point<Pixels>,
+        /// Where the press started, and whether it has become a move.
+        start: Point<Pixels>,
+        moved: bool,
     },
     Connect {
         from: BlockId,
@@ -60,25 +101,46 @@ pub struct DragPreview(pub SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(ui::block_color(true))
-            .text_color(gpui_kit::white())
-            .text_sm()
-            .opacity(0.9)
-            .shadow_lg()
-            .child(self.0.clone())
-            .text_color(cx.theme().primary_foreground)
+        theme::tape(self.0.clone(), false, &theme::console(cx)).shadow_lg()
     }
+}
+
+/// LED ladder: green up to two thirds, then amber, the top segment red.
+/// `level` is a meter position 0..1, `None` when idle.
+fn ladder(level: Option<(f32, bool)>, c: &Console) -> Div {
+    let lit = level.map_or(0, |(pos, _)| {
+        if pos < 0.02 { 0 } else { (pos * LEDS as f32).ceil() as usize }
+    });
+    let clipping = level.is_some_and(|(_, clip)| clip);
+    h_flex().w_full().gap(px(2.)).children((0..LEDS).map(|i| {
+        let on = i < lit || (clipping && i == LEDS - 1);
+        let color = if !on {
+            c.led_off
+        } else if i < LEDS * 2 / 3 {
+            c.led_green
+        } else if i < LEDS - 1 {
+            c.led_amber
+        } else {
+            c.led_red
+        };
+        div().flex_1().h(px(4.)).rounded(px(1.)).bg(color)
+    }))
 }
 
 pub enum EditorEvent {
     SelectionChanged,
+    /// A module was clicked or added: show its settings.
+    Inspect,
 }
 
 impl EventEmitter<EditorEvent> for GraphEditor {}
+
+/// Modules gliding to the places Arrange chose (card resize timing).
+struct Moving {
+    from: HashMap<BlockId, [f32; 2]>,
+    to: HashMap<BlockId, [f32; 2]>,
+    tween: Tween,
+}
 
 pub struct GraphEditor {
     pub session: SessionId,
@@ -90,6 +152,12 @@ pub struct GraphEditor {
     size: Size<Pixels>,
     focus: FocusHandle,
     added: usize,
+    moving: Option<Moving>,
+    /// The view is centered on the modules once the canvas has its size;
+    /// until then nothing is drawn, so they do not jump into place.
+    centered: bool,
+    /// The view gliding from one pan offset to another.
+    gliding: Option<(Point<Pixels>, Point<Pixels>, Tween)>,
     _subs: Vec<Subscription>,
 }
 
@@ -116,6 +184,9 @@ impl GraphEditor {
             size: size(px(800.), px(600.)),
             focus: cx.focus_handle(),
             added: 0,
+            moving: None,
+            centered: false,
+            gliding: None,
             _subs: subs,
         }
     }
@@ -125,6 +196,36 @@ impl GraphEditor {
             self.selection = sel;
             cx.emit(EditorEvent::SelectionChanged);
         }
+        cx.notify();
+    }
+
+    /// Pan offset that puts the modules in the middle of the view; along
+    /// an axis where they do not fit, their start is kept near the edge.
+    fn centered_pan(&self, session: &Session) -> Option<Point<Pixels>> {
+        let first = session.blocks.first()?;
+        let mut lo = first.position;
+        let mut hi = first.position;
+        for b in &session.blocks {
+            lo = [lo[0].min(b.position[0] - PORT), lo[1].min(b.position[1])];
+            hi = [hi[0].max(b.position[0] + BLOCK_W + PORT), hi[1].max(b.position[1] + block_h(b))];
+        }
+        let axis = |lo: f32, hi: f32, view: Pixels| {
+            let view = f32::from(view);
+            let pan = if hi - lo + 2.0 * VIEW_MARGIN <= view { (view - (hi - lo)) / 2.0 - lo } else { VIEW_MARGIN - lo };
+            // Whole pixels keep the grid dots sharp.
+            px(pan.round())
+        };
+        Some(point(axis(lo[0], hi[0], self.size.width), axis(lo[1], hi[1], self.size.height)))
+    }
+
+    /// Glides the view to the modules (card resize timing).
+    fn center(&mut self, cx: &mut Context<Self>) {
+        let Some(to) = AppState::global(cx).read(cx).session(self.session).and_then(|s| self.centered_pan(s)) else {
+            return;
+        };
+        let mut tween = Tween::at(0.0);
+        tween.go(1.0, motion::RESIZE, motion::smooth_out, cx);
+        self.gliding = Some((self.pan, to, tween));
         cx.notify();
     }
 
@@ -147,36 +248,51 @@ impl GraphEditor {
                 x >= b.position[0] - PORT
                     && x <= b.position[0] + BLOCK_W + PORT
                     && y >= b.position[1]
-                    && y <= b.position[1] + BLOCK_H
+                    && y <= b.position[1] + block_h(b)
             })
             .map(|b| b.id)
             .next()
     }
 
-    fn wire_points(&self, from: &Block, to: &Block) -> [Point<Pixels>; 4] {
-        let ox = self.origin.x + self.pan.x;
-        let oy = self.origin.y + self.pan.y;
-        let a = point(
-            ox + px(from.position[0] + BLOCK_W),
-            oy + px(from.position[1] + BLOCK_H / 2.0),
-        );
-        let b = point(ox + px(to.position[0]), oy + px(to.position[1] + BLOCK_H / 2.0));
-        bezier_controls(a, b)
+    /// Where a module is drawn: on its way while Arrange moves it, else at
+    /// its position. A module moved since then is drawn where it is.
+    fn shown(&self, block: &Block) -> [f32; 2] {
+        if let Some(m) = &self.moving
+            && m.tween.is_running()
+            && let (Some(from), Some(to)) = (m.from.get(&block.id), m.to.get(&block.id))
+            && *to == block.position
+        {
+            let t = m.tween.value();
+            return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+        }
+        block.position
     }
 
-    fn wire_at(&self, session: &Session, p: Point<Pixels>) -> Option<(BlockId, BlockId)> {
+    /// Window position of a module's output port.
+    fn output_port(&self, block: &Block) -> Point<Pixels> {
+        let [x, y] = self.shown(block);
+        point(
+            self.origin.x + self.pan.x + px(x + BLOCK_W),
+            self.origin.y + self.pan.y + px(y + BLOCK_H / 2.0),
+        )
+    }
+
+    /// Window position of a module's input port.
+    fn input_port(&self, block: &Block) -> Point<Pixels> {
+        let [x, y] = self.shown(block);
+        point(
+            self.origin.x + self.pan.x + px(x),
+            self.origin.y + self.pan.y + px(y + BLOCK_H / 2.0),
+        )
+    }
+
+    fn wire_at(&self, session: &Session, p: Point<Pixels>, style: WireStyle) -> Option<(BlockId, BlockId)> {
         for c in &session.connections {
             let (Some(a), Some(b)) = (session.block(c.from), session.block(c.to)) else {
                 continue;
             };
-            let pts = self.wire_points(a, b);
-            for i in 0..=40 {
-                let q = bezier(pts, i as f32 / 40.0);
-                let dx = f32::from(q.x - p.x);
-                let dy = f32::from(q.y - p.y);
-                if dx * dx + dy * dy < 49.0 {
-                    return Some((c.from, c.to));
-                }
+            if Wire::new(style, self.output_port(a), self.input_port(b)).distance_to(p) < 7.0 {
+                return Some((c.from, c.to));
             }
         }
         None
@@ -185,14 +301,15 @@ impl GraphEditor {
     fn on_bg_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         let state = AppState::global(cx);
-        let wire = state
-            .read(cx)
+        let st = state.read(cx);
+        let wire = st
             .session(self.session)
-            .and_then(|s| self.wire_at(s, ev.position));
+            .and_then(|s| self.wire_at(s, ev.position, st.settings.wire_style));
         match wire {
             Some((a, b)) => self.select(Selection::Wire(a, b), cx),
             None => {
                 self.select(Selection::None, cx);
+                self.gliding = None;
                 self.drag = Drag::Pan {
                     start: ev.position,
                     pan: self.pan,
@@ -210,6 +327,7 @@ impl GraphEditor {
     ) {
         self.focus.focus(window, cx);
         cx.stop_propagation();
+        self.moving = None;
         self.select(Selection::Block(id), cx);
         let state = AppState::global(cx);
         if let Some(b) = state.read(cx).session(self.session).and_then(|s| s.block(id)) {
@@ -217,6 +335,8 @@ impl GraphEditor {
             self.drag = Drag::Move {
                 block: id,
                 grab: point(g.x - px(b.position[0]), g.y - px(b.position[1])),
+                start: ev.position,
+                moved: false,
             };
         }
     }
@@ -248,10 +368,18 @@ impl GraphEditor {
                 *cursor = ev.position;
                 cx.notify();
             }
-            Drag::Move { block, grab } => {
+            Drag::Move { block, grab, start, moved } => {
+                let d = ev.position - *start;
+                if !*moved && f32::from(d.x).hypot(f32::from(d.y)) < DRAG_START {
+                    return;
+                }
+                *moved = true;
                 let (block, grab) = (*block, *grab);
                 let g = self.to_graph(ev.position);
-                let pos = [f32::from(g.x - grab.x), f32::from(g.y - grab.y)];
+                let mut pos = [f32::from(g.x - grab.x), f32::from(g.y - grab.y)];
+                if AppState::global(cx).read(cx).settings.snap_to_grid {
+                    pos = pos.map(snap);
+                }
                 let session = self.session;
                 AppState::global(cx).update(cx, |s, cx| {
                     s.update_session(session, cx, |sess| {
@@ -266,6 +394,10 @@ impl GraphEditor {
 
     fn on_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
+        // A press without a move is a click: open the module's settings.
+        if let Drag::Move { moved: false, .. } = drag {
+            cx.emit(EditorEvent::Inspect);
+        }
         if let Drag::Connect { from, .. } = drag {
             let state = AppState::global(cx);
             let target = state
@@ -328,7 +460,7 @@ impl GraphEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pos = match at {
+        let mut pos = match at {
             Some(p) => {
                 let g = self.to_graph(p);
                 [f32::from(g.x) - BLOCK_W / 2.0, f32::from(g.y) - BLOCK_H / 2.0]
@@ -342,6 +474,9 @@ impl GraphEditor {
                 ]
             }
         };
+        if AppState::global(cx).read(cx).settings.snap_to_grid {
+            pos = pos.map(snap);
+        }
         let session = self.session;
         let mut new_id = None;
         let result = AppState::global(cx).update(cx, |s, cx| {
@@ -354,6 +489,7 @@ impl GraphEditor {
             Ok(()) => {
                 if let Some(id) = new_id {
                     self.select(Selection::Block(id), cx);
+                    cx.emit(EditorEvent::Inspect);
                 }
             }
             Err(e) => window.push_notification(
@@ -361,6 +497,110 @@ impl GraphEditor {
                 cx,
             ),
         }
+    }
+
+    /// Lays the modules out in columns, starting at the top left of the view.
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let state = AppState::global(cx);
+        let Some(session) = state.read(cx).session(self.session).cloned() else {
+            return;
+        };
+        let origin = [snap(40.0 - f32::from(self.pan.x)), snap(40.0 - f32::from(self.pan.y))];
+        let positions = layout::arrange(&session, origin, &ARRANGE, block_h);
+        // Start from where the modules are drawn now, in case an earlier
+        // Arrange is still moving them.
+        let from = session.blocks.iter().map(|b| (b.id, self.shown(b))).collect();
+        let mut tween = Tween::at(0.0);
+        tween.go(1.0, motion::RESIZE, motion::smooth_out, cx);
+        self.moving = Some(Moving {
+            from,
+            to: positions.iter().copied().collect(),
+            tween,
+        });
+        let id = self.session;
+        state.update(cx, |s, cx| {
+            s.update_session(id, cx, |sess| {
+                for (block, pos) in positions {
+                    if let Some(b) = sess.block_mut(block) {
+                        b.position = pos;
+                    }
+                }
+            })
+        });
+    }
+
+    /// Snap, Arrange and the wire style, in the bottom left corner.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let c = theme::console(cx);
+        let (snapping, style) = {
+            let s = &AppState::global(cx).read(cx).settings;
+            (s.snap_to_grid, s.wire_style)
+        };
+        h_flex()
+            .id("canvas-tools")
+            .absolute()
+            .left(px(12.))
+            .bottom(px(12.))
+            .gap_1()
+            .p_1()
+            .rounded(px(8.))
+            .bg(c.module)
+            .border_1()
+            .border_color(c.module_line)
+            .shadow_md()
+            // Clicks here must not pan the canvas.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new("snap")
+                    .icon(Icon::new(Lucide::Magnet))
+                    .small()
+                    .ghost()
+                    .selected(snapping)
+                    .tooltip(if snapping { "Snap to grid: on" } else { "Snap to grid: off" })
+                    .on_click(|_, _, cx| {
+                        AppState::global(cx).update(cx, |s, cx| {
+                            s.settings.snap_to_grid = !s.settings.snap_to_grid;
+                            s.save_settings(cx);
+                        });
+                    }),
+            )
+            .child(
+                Button::new("arrange")
+                    .icon(Icon::new(Lucide::Workflow))
+                    .label("Arrange")
+                    .small()
+                    .ghost()
+                    .tooltip("Arrange modules in columns, sources first")
+                    .on_click(cx.listener(|this, _, _, cx| this.arrange(cx))),
+            )
+            .child(
+                Button::new("center")
+                    .icon(Icon::new(Lucide::Focus))
+                    .small()
+                    .ghost()
+                    .tooltip("Center the modules in view")
+                    .on_click(cx.listener(|this, _, _, cx| this.center(cx))),
+            )
+            .child(div().w(px(1.)).h(px(18.)).bg(theme.border))
+            .child(
+                Button::new("wire-style")
+                    .icon(Icon::new(Lucide::Spline))
+                    .label(style.label())
+                    .small()
+                    .ghost()
+                    .tooltip("Shape of the connections")
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                        WireStyle::ALL.into_iter().fold(menu, |menu, s| {
+                            menu.item(PopupMenuItem::new(s.label()).checked(s == style).on_click(move |_, _, cx| {
+                                AppState::global(cx).update(cx, |st, cx| {
+                                    st.settings.wire_style = s;
+                                    st.save_settings(cx);
+                                });
+                            }))
+                        })
+                    }),
+            )
     }
 
     fn render_block(
@@ -375,70 +615,113 @@ impl GraphEditor {
         let role = block.kind.role();
         let live = self.live.read(cx).block(id).cloned();
         let state = live.as_ref().and_then(|l| l.state);
-        let active = block.enabled || role != BlockRole::Processor || matches!(block.kind, BlockKind::Meter);
-        let color = ui::block_color(active);
-        let header = ui::block_header_color(active);
+        let bypassable = role == BlockRole::Processor && !matches!(block.kind, BlockKind::Meter);
+        let bypassed = bypassable && !block.enabled;
+        let c = theme::console(cx);
         let theme = cx.theme();
-        let ring = if selected { theme.ring } else { gpui_kit::transparent_black() };
-        let x = block.position[0];
-        let y = block.position[1];
+        let [x, y] = self.shown(block);
         let warn = ui::static_warning(session, block);
-        let status_color = match state {
-            _ if !running => warn.as_ref().map(|_| ui::warn_color()),
-            Some(BlockState::Running) => Some(ui::ok_color()),
-            Some(BlockState::Waiting) | Some(BlockState::Warning) => Some(ui::warn_color()),
-            Some(BlockState::Error) => Some(ui::error_color()),
+        let led = match state {
+            _ if !running => warn.as_ref().map(|_| c.led_amber),
+            Some(BlockState::Running) if bypassed => None,
+            Some(BlockState::Running) => Some(c.led_green),
+            Some(BlockState::Waiting) | Some(BlockState::Warning) => Some(c.led_amber),
+            Some(BlockState::Error) => Some(c.led_red),
             _ => None,
         };
-        let subtitle: SharedString = ui::block_subtitle(block, cx).into();
-        // A source that cannot deliver audio says why instead of showing
-        // empty meters.
-        let label = live
+        // A source that cannot deliver audio says why in place of its
+        // subtitle.
+        let status = live
             .as_ref()
             .filter(|l| running && l.state != Some(BlockState::Running))
             .and_then(|l| l.label);
-        let session_id = self.session;
-        let footer: AnyElement = match role {
-            BlockRole::Processor if !matches!(block.kind, BlockKind::Meter) => div()
-                .id(("switch-wrap", id.as_u128() as u64))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Switch::new(("on", id.as_u128() as u64))
-                        .small()
-                        .checked(block.enabled)
-                        .label(if block.enabled { "On" } else { "Off" })
-                        .on_change(move |checked, _, cx| {
-                            AppState::global(cx).update(cx, |s, cx| {
-                                s.set_block_enabled(session_id, id, *checked, cx)
-                            });
-                        }),
-                )
-                .into_any_element(),
-            _ => div().into_any_element(),
+        let subtitle: SharedString = match status {
+            Some(s) => s.into(),
+            None if bypassed => "Bypassed".into(),
+            None => ui::block_subtitle(block, cx).into(),
         };
-        let meters = live.filter(|_| running && label.is_none()).map(|l| {
-            v_flex()
-                .w_full()
-                .gap(px(2.))
-                .children((0..2).map(|c| {
-                    let w = meter_pos(l.peak[c]);
-                    let fill = if l.clipping() {
-                        ui::error_color()
-                    } else if w > 0.9 {
-                        ui::warn_color()
-                    } else {
-                        hsla(0.33, 0.8, 0.6, 1.)
-                    };
-                    LevelBar::new(w, fill).track(hsla(0., 0., 1., 0.25)).h(px(3.))
-                }))
+        let subtitle_color = match (status, led) {
+            (Some(_), Some(color)) => color,
+            _ => theme.muted_foreground,
+        };
+        let level = live
+            .as_ref()
+            .filter(|_| running && !bypassed)
+            .map(|l| (meter_pos(l.peak[0].max(l.peak[1])), l.clipping()));
+        let expanded = block.expanded && graphs::has_graph(&block.kind);
+        // Room left for the label next to the header buttons and the LED.
+        let buttons = bypassable as u8 + graphs::has_graph(&block.kind) as u8;
+        let tape_w = BLOCK_W - 16.0 - 13.0 - 24.0 * buttons as f32;
+        let preview = expanded
+            .then(|| graphs::preview(&block.kind, live.as_ref().filter(|_| running)))
+            .flatten();
+        let expand = graphs::has_graph(&block.kind).then(|| {
+            let session_id = self.session;
+            div()
+                .id(("expand", id.as_u128() as u64))
+                .size(px(18.))
+                .flex_none()
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(theme.accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    AppState::global(cx).update(cx, |s, cx| {
+                        s.update_session(session_id, cx, |sess| {
+                            if let Some(b) = sess.block_mut(id) {
+                                b.expanded = !b.expanded;
+                            }
+                        })
+                    });
+                })
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if expanded { "Hide graph" } else { "Show graph" }).build(window, cx)
+                })
+                .child(
+                    Icon::new(if expanded { Lucide::FoldVertical } else { Lucide::UnfoldVertical })
+                        .xsmall()
+                        .text_color(theme.muted_foreground),
+                )
         });
+        let session_id = self.session;
+        let enabled = block.enabled;
+        let bypass = bypassable.then(|| {
+            div()
+                .id(("bypass", id.as_u128() as u64))
+                .size(px(18.))
+                .flex_none()
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(theme.accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    AppState::global(cx).update(cx, |s, cx| s.set_block_enabled(session_id, id, !enabled, cx));
+                })
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if enabled { "Bypass" } else { "Turn on" }).build(window, cx)
+                })
+                .child(
+                    Icon::new(Lucide::Power)
+                        .xsmall()
+                        .text_color(if enabled { c.value } else { theme.muted_foreground }),
+                )
+        });
+        let ring = theme.ring;
+        let port_ring = c.port;
+        let canvas_color = c.canvas;
         div()
             .id(("block", id.as_u128() as u64))
             .absolute()
             .left(self.pan.x + px(x))
             .top(self.pan.y + px(y))
             .w(px(BLOCK_W))
-            .h(px(BLOCK_H))
+            .h(px(block_h(block)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev, window, cx| this.on_block_down(id, ev, window, cx)),
@@ -446,62 +729,65 @@ impl GraphEditor {
             .child(
                 v_flex()
                     .size_full()
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .bg(color)
-                    .shadow_md()
-                    .border_2()
-                    .border_color(ring)
-                    .text_color(gpui_kit::white())
+                    .rounded(px(6.))
+                    .bg(c.module)
+                    .border_1()
+                    .border_color(if selected { ring } else { c.module_line })
+                    .map(|d| {
+                        if selected {
+                            d.shadow(vec![BoxShadow {
+                                color: ring,
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(1.),
+                                inset: false,
+                            }])
+                        } else {
+                            d.shadow_sm()
+                        }
+                    })
+                    .child(
+                        // The top part keeps the module's normal height, so the
+                        // ports stay where the wires expect them.
+                        v_flex()
+                            .h(px(BLOCK_H - 2.0))
+                            .flex_none()
+                            .px(px(8.))
+                            .pt(px(7.))
+                            .pb(px(7.))
+                            .gap(px(4.))
                     .child(
                         h_flex()
-                            .h(px(22.))
-                            .px_2()
-                            .bg(header)
-                            .justify_center()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(block.kind.title()),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .px_2()
-                            .child(ui::block_icon(block, cx))
+                            .gap(px(6.))
+                            .items_start()
+                            .child(theme::tape(ui::block_label(block), bypassed, &c).max_w(px(tape_w)))
+                            .child(div().flex_1())
+                            .children(expand)
+                            .children(bypass)
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_center()
-                                    .line_clamp(2)
-                                    .child(subtitle),
+                                    .mt(px(5.))
+                                    .size(px(7.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(led.unwrap_or(c.led_off)),
                             ),
                     )
                     .child(
-                        v_flex()
-                            .h(px(22.))
-                            .px_2()
-                            .pb_1()
-                            .justify_center()
-                            .items_center()
-                            .children(meters)
-                            .when_some(label, |d, text| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(status_color.unwrap_or(gpui_kit::white()))
-                                        .child(text),
-                                )
-                            })
-                            .child(footer),
-                    ),
+                        h_flex()
+                            .gap(px(5.))
+                            .text_xs()
+                            .text_color(subtitle_color)
+                            .when_some(ui::app_icon(block, cx), |d, i| d.child(img(i).size(px(14.)).flex_none()))
+                            .child(div().flex_1().min_w_0().truncate().child(subtitle)),
+                    )
+                    .child(div().flex_1())
+                    .child(ladder(level, &c)),
+                    )
+                    .when_some(preview, |d, g| {
+                        d.child(div().px(px(8.)).pb(px(8.)).child(g.h(px(PREVIEW_H - 8.))))
+                    }),
             )
-            .when_some(status_color, |d, c| {
-                d.child(StatusDot::new(c).size(px(8.)).absolute().top(px(5.)).right(px(6.)))
-            })
             .when(role.has_input(), |d| {
                 d.child(
                     div()
@@ -510,9 +796,9 @@ impl GraphEditor {
                         .top(px(BLOCK_H / 2.0 - PORT / 2.0))
                         .size(px(PORT))
                         .rounded_full()
-                        .bg(theme.background)
+                        .bg(canvas_color)
                         .border_2()
-                        .border_color(header),
+                        .border_color(port_ring),
                 )
             })
             .when(role.has_output(), |d| {
@@ -524,9 +810,10 @@ impl GraphEditor {
                         .top(px(BLOCK_H / 2.0 - PORT / 2.0))
                         .size(px(PORT))
                         .rounded_full()
-                        .bg(header)
+                        .bg(canvas_color)
                         .border_2()
-                        .border_color(theme.background)
+                        .border_color(port_ring)
+                        .hover(|d| d.border_color(ring))
                         .cursor_crosshair()
                         .on_mouse_down(
                             MouseButton::Left,
@@ -539,21 +826,22 @@ impl GraphEditor {
     }
 }
 
-fn bezier_controls(a: Point<Pixels>, b: Point<Pixels>) -> [Point<Pixels>; 4] {
-    let dx = px((f32::from(b.x - a.x).abs() / 2.0).max(40.0));
-    [a, point(a.x + dx, a.y), point(b.x - dx, b.y), b]
-}
-
-fn bezier(p: [Point<Pixels>; 4], t: f32) -> Point<Pixels> {
-    let u = 1.0 - t;
-    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
-    let x = p.iter().zip(w).map(|(q, w)| f32::from(q.x) * w).sum::<f32>();
-    let y = p.iter().zip(w).map(|(q, w)| f32::from(q.y) * w).sum::<f32>();
-    point(px(x), px(y))
-}
-
 impl Render for GraphEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.moving {
+            Some(m) if m.tween.is_running() => window.request_animation_frame(),
+            Some(_) => self.moving = None,
+            None => {}
+        }
+        if let Some((from, to, tween)) = &self.gliding {
+            let t = tween.value();
+            self.pan = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            if tween.is_running() {
+                window.request_animation_frame();
+            } else {
+                self.gliding = None;
+            }
+        }
         let state = AppState::global(cx);
         let (session, running) = {
             let st = state.read(cx);
@@ -563,39 +851,47 @@ impl Render for GraphEditor {
             return div().size_full().into_any_element();
         };
         let theme = cx.theme().clone();
-        let phase = self.live.read(cx).phase;
-        let wires: Vec<([Point<Pixels>; 4], bool)> = session
+        let style = state.read(cx).settings.wire_style;
+        // A cable carries the level of the module it leaves, on the meter
+        // scale, so it warms up with the audio and cools in silence.
+        let live = self.live.read(cx);
+        let heat = |from: BlockId| {
+            live.block(from)
+                .filter(|_| running)
+                .map_or(0.0, |l| meter_pos(l.peak[0].max(l.peak[1])))
+        };
+        let wires: Vec<(Wire, bool, f32)> = session
             .connections
             .iter()
+            .filter(|_| self.centered)
             .filter_map(|c| {
                 let a = session.block(c.from)?;
                 let b = session.block(c.to)?;
                 Some((
-                    self.wire_points(a, b),
+                    Wire::new(style, self.output_port(a), self.input_port(b)),
                     self.selection == Selection::Wire(c.from, c.to),
+                    heat(c.from),
                 ))
             })
             .collect();
         let pending = match &self.drag {
-            Drag::Connect { from, cursor } => session.block(*from).map(|b| {
-                let a = point(
-                    self.origin.x + self.pan.x + px(b.position[0] + BLOCK_W),
-                    self.origin.y + self.pan.y + px(b.position[1] + BLOCK_H / 2.0),
-                );
-                bezier_controls(a, *cursor)
-            }),
+            Drag::Connect { from, cursor } => session
+                .block(*from)
+                .map(|b| Wire::new(style, self.output_port(b), *cursor)),
             _ => None,
         };
-        let wire_color = if running {
-            ui::wire_running_color()
-        } else {
-            theme.muted_foreground.opacity(0.6)
-        };
+        let toolbar = self.render_toolbar(cx).into_any_element();
+        let c = theme::console(cx);
+        let wire_color = c.wire;
+        let hot_color = c.led_amber;
+        let glow_alpha = if theme.is_dark() { 0.35 } else { 0.28 };
         let selected_color = theme.ring;
-        let dot_color = ui::block_color(true);
+        let grid_color = c.grid_dot;
+        let pan = self.pan;
         let blocks: Vec<AnyElement> = session
             .blocks
             .iter()
+            .filter(|_| self.centered)
             .map(|b| self.render_block(b, running, &session, cx).into_any_element())
             .collect();
         let empty = session.blocks.is_empty();
@@ -608,7 +904,7 @@ impl Render for GraphEditor {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(theme.muted.opacity(0.4))
+            .bg(c.canvas)
             .on_action(cx.listener(Self::delete_selection))
             .on_action(cx.listener(Self::clear_selection))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_bg_down))
@@ -623,43 +919,37 @@ impl Render for GraphEditor {
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        entity.update(cx, |this, _| {
+                        entity.update(cx, |this, cx| {
                             this.origin = bounds.origin;
                             this.size = bounds.size;
+                            // The first frame with the canvas size: centered
+                            // from the next one on.
+                            if !this.centered && bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                                this.centered = true;
+                                if let Some(pan) =
+                                    AppState::global(cx).read(cx).session(this.session).and_then(|s| this.centered_pan(s))
+                                {
+                                    this.pan = pan;
+                                }
+                                cx.notify();
+                            }
                         });
                     },
-                    move |_, _, window, _| {
-                        for (pts, selected) in &wires {
-                            let mut path = PathBuilder::stroke(px(if *selected { 3.5 } else { 2.5 }));
-                            path.move_to(pts[0]);
-                            path.cubic_bezier_to(pts[3], pts[1], pts[2]);
-                            if let Ok(p) = path.build() {
-                                window.paint_path(p, if *selected { selected_color } else { wire_color });
+                    move |bounds, _, window, _| {
+                        paint_grid(bounds, pan, grid_color, window);
+                        for (wire, selected, heat) in &wires {
+                            if *heat > 0.01 {
+                                wire.paint(px(8.), hot_color.opacity(glow_alpha * heat), false, window);
                             }
-                            if running {
-                                for k in 0..6 {
-                                    let t = (k as f32 / 6.0 + phase) % 1.0;
-                                    let q = bezier(*pts, t);
-                                    window.paint_quad(
-                                        fill(
-                                            Bounds::new(
-                                                point(q.x - px(2.5), q.y - px(2.5)),
-                                                size(px(5.), px(5.)),
-                                            ),
-                                            dot_color,
-                                        )
-                                        .corner_radii(px(2.5)),
-                                    );
-                                }
-                            }
+                            let color = if *selected {
+                                selected_color
+                            } else {
+                                theme::mix(wire_color, hot_color, *heat)
+                            };
+                            wire.paint(px(if *selected { 3.5 } else { 2.5 }), color, false, window);
                         }
-                        if let Some(pts) = pending {
-                            let mut path = PathBuilder::stroke(px(2.)).dash_array(&[px(6.), px(4.)]);
-                            path.move_to(pts[0]);
-                            path.cubic_bezier_to(pts[3], pts[1], pts[2]);
-                            if let Ok(p) = path.build() {
-                                window.paint_path(p, selected_color);
-                            }
+                        if let Some(wire) = &pending {
+                            wire.paint(px(2.), selected_color, true, window);
                         }
                     },
                 )
@@ -667,16 +957,36 @@ impl Render for GraphEditor {
                 .size_full(),
             )
             .children(blocks)
+            .child(toolbar)
             .when(empty, |d| {
                 d.child(
                     Empty::new()
                         .absolute()
                         .size_full()
                         .border_0()
-                        .child(EmptyDescription::new().child("Drag blocks from the library to start")),
+                        .child(EmptyDescription::new().child("Drag modules from the palette to start")),
                 )
             })
             .into_any_element()
+    }
+}
+
+/// Dots every `GRID` pixels, moving with the pan offset.
+fn paint_grid(bounds: Bounds<Pixels>, pan: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let offset = |o: Pixels| f32::from(o).rem_euclid(GRID);
+    let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let mut y = offset(pan.y);
+    while y < h {
+        let mut x = offset(pan.x);
+        while x < w {
+            window.paint_quad(fill(
+                Bounds::new(point(px(x0 + x - 0.75), px(y0 + y - 0.75)), size(px(1.5), px(1.5))),
+                color,
+            ));
+            x += GRID;
+        }
+        y += GRID;
     }
 }
 

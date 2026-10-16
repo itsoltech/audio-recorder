@@ -13,16 +13,28 @@ macro_rules! icons {
 
 const ICONS: &[(&str, &[u8])] = icons![
     "app-window",
+    "audio-lines",
+    "cassette-tape",
     "chart-no-axes-column",
+    "fold-vertical",
+    "focus",
     "circle-dot",
     "gauge",
+    "magnet",
+    "maximize-2",
+    "minimize-2",
     "monitor",
     "pencil",
+    "power",
     "shrink",
+    "sliders-horizontal",
     "sliders-vertical",
+    "spline",
     "speaker",
+    "unfold-vertical",
     "volume-2",
     "wand-sparkles",
+    "workflow",
 ];
 
 pub struct Assets;
