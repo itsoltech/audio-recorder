@@ -1,0 +1,16 @@
+[package]
+name = "ar-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ar-graph.workspace = true
+ar-dsp.workspace = true
+rtrb.workspace = true
+rubato.workspace = true
+crossbeam-channel.workspace = true
+tracing.workspace = true
+audio_thread_priority.workspace = true
+uuid.workspace = true

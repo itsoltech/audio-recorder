@@ -1,0 +1,15 @@
+[package]
+name = "ar-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ar-graph.workspace = true
+ar-dsp.workspace = true
+ar-engine.workspace = true
+ar-recorder.workspace = true
+ar-analyze.workspace = true
+rtrb.workspace = true
+uuid.workspace = true

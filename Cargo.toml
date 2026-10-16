@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/graph",
+    "crates/dsp",
+    "crates/engine",
+    "crates/capture",
+    "crates/recorder",
+    "crates/library",
+    "crates/app",
+    "tools/analyze",
+    "tools/test-tone",
+    "tools/smoke",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+ar-graph = { path = "crates/graph" }
+ar-dsp = { path = "crates/dsp" }
+ar-engine = { path = "crates/engine" }
+ar-capture = { path = "crates/capture" }
+ar-recorder = { path = "crates/recorder" }
+ar-library = { path = "crates/library" }
+ar-analyze = { path = "tools/analyze" }
+
+anyhow = "1"
+thiserror = "2.0.21"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+uuid = { version = "1.28.0", features = ["v4", "serde"] }
+time = { version = "0.3.55", features = ["serde", "formatting", "local-offset", "macros", "parsing"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+file-rotate = "0.8.0"
+crossbeam-channel = "0.5.17"
+rtrb = "0.4.0"
+rubato = "5.0.1"
+biquad = "0.6.0"
+nnnoiseless = "0.5.2"
+cpal = "0.18.2"
+hound = "3.5.1"
+flacenc = "0.5.1"
+opus = "0.4.0"
+ogg = "0.9.2"
+symphonia = { version = "0.6.1", features = ["wav", "flac", "pcm"] }
+directories = "6.0.0"
+trash = "5.2.9"
+audio_thread_priority = "0.38.0"
+proptest = "1.12.0"
+gpui-kit = "0.7.3"
+
+[profile.dev.package]
+gpui-pre = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+gpui-pre-macros = { opt-level = 3 }
+gpui-pre-platform = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+nnnoiseless = { opt-level = 3 }
+rubato = { opt-level = 3 }
+flacenc = { opt-level = 3 }
+
+[profile.release]
+lto = "thin"

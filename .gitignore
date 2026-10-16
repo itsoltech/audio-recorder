@@ -1,0 +1,36 @@
+# Build output and packaged bundles
+/target
+/dist
+**/*.rs.bk
+
+# Profiling and coverage
+*.profraw
+*.profdata
+perf.data*
+flamegraph*.svg
+
+# Recordings in progress (journals of interrupted recordings)
+*.arpart
+
+# Local environment, e.g. MACOS_SIGNING_IDENTITY
+.env
+.env.*
+
+# Signing material: certificates, keys and profiles stay in CI secrets
+*.p12
+*.cer
+*.p8
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/

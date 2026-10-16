@@ -1,0 +1,293 @@
+mod app_picker;
+mod assets;
+mod components;
+mod editor;
+mod help;
+mod inspector;
+mod live;
+mod player;
+mod recordings;
+mod runtime;
+mod session_window;
+mod sessions_window;
+mod state;
+mod ui;
+
+use std::sync::Mutex;
+
+use ar_library::{Paths, ThemePref};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::*;
+
+use crate::sessions_window::SessionsWindow;
+use crate::state::{AppState, GlobalAppState};
+
+actions!(audio_recorder, [Quit, NewSession, ShowSessions]);
+
+struct SessionsWindowHandle(Option<AnyWindowHandle>);
+
+impl Global for SessionsWindowHandle {}
+
+fn init_logging(paths: &Paths) {
+    use file_rotate::compression::Compression;
+    use file_rotate::suffix::AppendCount;
+    use file_rotate::{ContentLimit, FileRotate};
+    let file = FileRotate::new(
+        paths.logs.join("audio-recorder.log"),
+        AppendCount::new(5),
+        ContentLimit::Bytes(10 * 1024 * 1024),
+        Compression::None,
+        None,
+    );
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(Mutex::new(file))
+        .try_init();
+}
+
+pub fn apply_theme(pref: ThemePref, cx: &mut App) {
+    match pref {
+        ThemePref::System => Theme::sync_system_appearance(None, cx),
+        ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
+        ThemePref::Dark => Theme::change(ThemeMode::Dark, None, cx),
+    }
+    cx.refresh_windows();
+}
+
+pub fn new_session(cx: &mut App) {
+    let state = AppState::global(cx);
+    let id = state.update(cx, |s, cx| s.create_session(cx));
+    session_window::open_session_window(id, cx);
+}
+
+fn open_sessions_window(cx: &mut App) {
+    if let Some(Some(handle)) = cx.try_global::<SessionsWindowHandle>().map(|h| h.0)
+        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("audio-recorder".into()),
+            ..Default::default()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(620.), px(520.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(480.), px(360.))),
+        ..Default::default()
+    };
+    let result = gpui_kit::open_window(options, cx, |window, cx| {
+        window.on_window_should_close(cx, |window, cx| {
+            cx.set_global(SessionsWindowHandle(None));
+            if cfg!(target_os = "macos") {
+                // On macOS the app keeps running in the Dock.
+                return true;
+            }
+            request_quit(Some(window), cx);
+            false
+        });
+        cx.new(|cx| SessionsWindow::new(window, cx))
+    });
+    match result {
+        Ok((handle, _)) => cx.set_global(SessionsWindowHandle(Some(handle))),
+        Err(e) => tracing::error!("opening sessions window: {e}"),
+    }
+}
+
+fn quit_now(cx: &mut App) {
+    AppState::global(cx).update(cx, |s, cx| {
+        s.flush_saves(cx);
+        s.player.stop();
+        s.stop_all_blocking();
+    });
+    cx.quit();
+}
+
+/// Quits, asking first when sessions are running.
+fn request_quit(window: Option<&mut Window>, cx: &mut App) {
+    let running = AppState::global(cx).read(cx).running_count();
+    if running == 0 {
+        quit_now(cx);
+        return;
+    }
+    let Some(window) = window else {
+        quit_now(cx);
+        return;
+    };
+    let message = format!(
+        "{running} session{} running. Stop {} and quit?",
+        if running == 1 { " is" } else { "s are" },
+        if running == 1 { "it" } else { "them" }
+    );
+    components::dialogs::confirm(window, cx, "Quit", message, "Stop and Quit", |_, cx| quit_now(cx));
+}
+
+fn main() {
+    // Read the local offset before any thread starts; `time` refuses later.
+    let local_offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let paths = Paths::detect();
+    init_logging(&paths);
+    tracing::info!("starting, data in {}", paths.data.display());
+
+    let app = application().with_assets(crate::assets::Assets);
+    app.on_reopen(|cx| {
+        // Absent in self-test mode.
+        if cx.has_global::<GlobalAppState>() {
+            open_sessions_window(cx);
+        }
+    });
+    let selftest_secs = std::env::var("AR_SELFTEST").ok().and_then(|v| v.parse::<u64>().ok());
+    let instance_lock = if selftest_secs.is_some() {
+        None
+    } else {
+        ar_library::acquire_instance_lock(&paths)
+    };
+    let primary = instance_lock.is_some();
+    app.run(move |cx| {
+            let _lock = &instance_lock;
+            gpui_kit::init(cx);
+            if let Some(secs) = selftest_secs {
+                selftest(secs, cx);
+                return;
+            }
+            editor::bind_keys(cx);
+            let state = cx.new(|_| AppState::load(paths, local_offset, primary));
+            cx.set_global(GlobalAppState(state.clone()));
+            state.update(cx, |_, cx| AppState::start_catalog_refresh(cx));
+            let theme = state.read(cx).settings.theme;
+            apply_theme(theme, cx);
+
+            let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+            cx.bind_keys([
+                KeyBinding::new(&format!("{modifier}-q"), Quit, None),
+                KeyBinding::new(&format!("{modifier}-n"), NewSession, None),
+                KeyBinding::new(&format!("{modifier}-0"), ShowSessions, None),
+            ]);
+            // Global action handlers run while the window that dispatched the
+            // action is being updated, so updating that window from here would
+            // fail. Defer until the dispatch is over.
+            cx.on_action(|_: &Quit, cx| {
+                cx.defer(|cx| match cx.active_window() {
+                    Some(w) => {
+                        if w.update(cx, |_, window, cx| request_quit(Some(window), cx)).is_err() {
+                            request_quit(None, cx);
+                        }
+                    }
+                    None => request_quit(None, cx),
+                })
+            });
+            cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
+            cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
+            cx.set_menus(vec![
+                Menu {
+                    name: "audio-recorder".into(),
+                    items: vec![
+                        MenuItem::action("New Session", NewSession),
+                        MenuItem::action("Sessions", ShowSessions),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit", Quit),
+                    ],
+                    disabled: false,
+                },
+            ]);
+            cx.on_app_quit(|cx| {
+                AppState::global(cx).update(cx, |s, cx| {
+                    s.flush_saves(cx);
+                    s.stop_all_blocking();
+                });
+                async {}
+            })
+            .detach();
+            open_sessions_window(cx);
+            cx.activate(true);
+
+        });
+}
+
+
+/// Development aid: records system audio for `secs` seconds, logs the result
+/// and quits. Run with `AR_SELFTEST=5 open target/debug/audio-recorder.app`.
+/// `AR_SELFTEST_APP` records one application instead (a bundle id, or an
+/// executable name when it has no dot).
+fn selftest(secs: u64, cx: &mut App) {
+    use ar_graph::{AppRef, ApplicationParams, BlockKind, RecordFormat, RecorderParams, Session};
+    tracing::info!(
+        "selftest: audio capture permission {:?}, microphone {:?}",
+        ar_capture::audio_capture_permission(),
+        ar_capture::microphone_permission()
+    );
+    for a in ar_capture::list_apps().iter().filter(|a| a.playing) {
+        tracing::info!("selftest: playing now: {}", a.app.display_name);
+    }
+    let mut session = Session::new("selftest");
+    let source = match std::env::var("AR_SELFTEST_APP") {
+        Ok(target) => BlockKind::Application(ApplicationParams {
+            app: Some(AppRef {
+                display_name: target.clone(),
+                bundle_id: target.contains('.').then(|| target.clone()),
+                executable: (!target.contains('.')).then_some(target),
+            }),
+        }),
+        Err(_) => BlockKind::SystemAudio,
+    };
+    let src = session.add_block(source, [0.0, 0.0]);
+    let rec = session.add_block(
+        BlockKind::Recorder(RecorderParams {
+            format: RecordFormat::Wav { bits: 16 },
+            ..Default::default()
+        }),
+        [0.0, 0.0],
+    );
+    session.connect(src, rec).expect("valid graph");
+    let opts = runtime::StartOptions {
+        default_folder: std::env::temp_dir().join("ar-selftest"),
+        local_offset: time::UtcOffset::UTC,
+    };
+    let rt = match runtime::SessionRuntime::start(&session, &opts) {
+        Ok(rt) => rt,
+        Err(e) => {
+            tracing::error!("selftest start failed: {e}");
+            cx.quit();
+            return;
+        }
+    };
+    cx.spawn(async move |cx| {
+        let mut peak = 0.0f32;
+        for i in 0..(secs * 10) {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            if let Some(b) = rt.blocks.get(&src) {
+                let l = b.telemetry.take_levels();
+                peak = peak.max(l.peak[0]).max(l.peak[1]);
+                if i % 10 == 0 {
+                    tracing::info!(
+                        "selftest tick {}s: source {:?} {:?}",
+                        i / 10,
+                        b.telemetry.state(),
+                        b.telemetry.message()
+                    );
+                }
+            }
+        }
+        let state = rt.blocks.get(&src).map(|b| (b.telemetry.state(), b.telemetry.message()));
+        let finished = rt.stop();
+        for f in &finished {
+            tracing::info!(
+                "selftest: file {} duration {} ms, source state {:?}, peak {:.4}",
+                f.path.display(),
+                f.duration_ms,
+                state,
+                peak
+            );
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}

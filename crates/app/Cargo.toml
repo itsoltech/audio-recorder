@@ -1,0 +1,25 @@
+[package]
+name = "audio-recorder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ar-graph.workspace = true
+ar-dsp.workspace = true
+ar-engine.workspace = true
+ar-capture.workspace = true
+ar-recorder.workspace = true
+ar-library.workspace = true
+gpui-kit.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+opus.workspace = true
+ogg.workspace = true
+symphonia = { version = "0.6.1", features = ["wav", "flac", "pcm"] }
+time.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+file-rotate.workspace = true

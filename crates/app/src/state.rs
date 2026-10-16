@@ -1,0 +1,452 @@
+//! Application state shared by all windows: sessions, settings, the
+//! recordings library and running session runtimes.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ar_graph::{BlockId, BlockKind, GraphError, Session, SessionId};
+use ar_library::{Library, Paths, RecordingEntry, RecordingStatus, SessionStore, Settings};
+use gpui_kit::*;
+
+use crate::player::Player;
+use crate::runtime::{SessionRuntime, StartOptions};
+
+pub struct AppState {
+    pub paths: Paths,
+    pub settings: Settings,
+    store: SessionStore,
+    pub library: Library,
+    pub sessions: Vec<Session>,
+    pub runtimes: HashMap<SessionId, SessionRuntime>,
+    pub windows: HashMap<SessionId, AnyWindowHandle>,
+    pub load_errors: Vec<String>,
+    pub local_offset: time::UtcOffset,
+    pub player: Player,
+    pub apps: Vec<ar_capture::AppInfo>,
+    /// Installed applications, for choosing one that is not running yet.
+    pub installed: Vec<ar_capture::AppInfo>,
+    pub inputs: Vec<ar_capture::DeviceInfo>,
+    pub outputs: Vec<ar_capture::DeviceInfo>,
+    icons: HashMap<String, Arc<Image>>,
+    dirty: HashSet<SessionId>,
+    save_task: Option<Task<()>>,
+}
+
+pub enum AppEvent {
+    /// Shown as a notification in the window of the session (or any window).
+    Notice(Option<SessionId>, String),
+}
+
+impl EventEmitter<AppEvent> for AppState {}
+
+pub struct GlobalAppState(pub Entity<AppState>);
+
+impl Global for GlobalAppState {}
+
+impl AppState {
+    pub fn global(cx: &App) -> Entity<AppState> {
+        cx.global::<GlobalAppState>().0.clone()
+    }
+
+    pub fn load(paths: Paths, local_offset: time::UtcOffset, primary: bool) -> Self {
+        let settings = Settings::load(&paths);
+        let store = SessionStore::new(&paths);
+        let mut library = Library::load(&paths);
+        let mut sessions = Vec::new();
+        let mut load_errors = Vec::new();
+        for loaded in store.load_all() {
+            match loaded.result {
+                Ok(s) => sessions.push(s),
+                Err(e) => load_errors.push(format!(
+                    "{}: {e}",
+                    loaded
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                )),
+            }
+        }
+        // Repair recordings interrupted by a crash.
+        let mut folders = library.folders();
+        folders.push(settings.recordings_folder.clone());
+        for s in &sessions {
+            for b in &s.blocks {
+                if let BlockKind::Recorder(p) = &b.kind
+                    && let Some(f) = &p.folder
+                {
+                    folders.push(f.clone());
+                }
+            }
+        }
+        folders.sort();
+        folders.dedup();
+        if !primary {
+            tracing::warn!("another instance is running; skipping recovery");
+            folders.clear();
+        }
+        for r in ar_recorder::recover_all(&folders) {
+            tracing::info!("recovered {}", r.path.display());
+            library.add(
+                RecordingEntry {
+                    id: r.journal.id,
+                    session_id: r.journal.session_id,
+                    path: r.path.clone(),
+                    started_at: r.journal.started_at,
+                    duration_ms: r.duration_ms,
+                    format: r.journal.format,
+                    channels: r.journal.channels,
+                    status: RecordingStatus::Recovered,
+                    error: None,
+                },
+                &[],
+            );
+        }
+        Self {
+            paths,
+            settings,
+            store,
+            library,
+            sessions,
+            runtimes: HashMap::new(),
+            windows: HashMap::new(),
+            load_errors,
+            local_offset,
+            player: Player::default(),
+            apps: Vec::new(),
+            installed: Vec::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            icons: HashMap::new(),
+            dirty: HashSet::new(),
+            save_task: None,
+        }
+    }
+
+    pub fn app_icon(&self, app: &ar_graph::AppRef) -> Option<Arc<Image>> {
+        self.icons.get(&crate::ui::app_key(app)).cloned()
+    }
+
+    /// Refreshes running apps and audio devices in the background every few
+    /// seconds while the app runs.
+    pub fn start_catalog_refresh(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let (apps, inputs, outputs) = cx
+                    .background_spawn(async move {
+                        (
+                            ar_capture::list_apps(),
+                            ar_capture::list_inputs(),
+                            ar_capture::list_outputs(),
+                        )
+                    })
+                    .await;
+                let alive = this.update(cx, |s, cx| {
+                    s.add_icons(&apps);
+                    let changed = s.inputs != inputs
+                        || s.outputs != outputs
+                        || s.apps.len() != apps.len()
+                        || s.apps.iter().zip(&apps).any(|(a, b)| a.app != b.app || a.playing != b.playing);
+                    s.apps = apps;
+                    s.inputs = inputs;
+                    s.outputs = outputs;
+                    if changed {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
+        })
+        .detach();
+        // Installed applications change rarely; icons are cached after the
+        // first scan.
+        cx.spawn(async move |this, cx| {
+            loop {
+                let installed = cx
+                    .background_spawn(async move { ar_capture::list_installed_apps() })
+                    .await;
+                let alive = this.update(cx, |s, cx| {
+                    s.add_icons(&installed);
+                    let changed = s.installed.len() != installed.len()
+                        || s.installed.iter().zip(&installed).any(|(a, b)| a.app != b.app);
+                    s.installed = installed;
+                    if changed {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn add_icons(&mut self, apps: &[ar_capture::AppInfo]) {
+        for a in apps {
+            let key = crate::ui::app_key(&a.app);
+            if let Some(png) = &a.icon_png
+                && !self.icons.contains_key(&key)
+            {
+                self.icons.insert(
+                    key,
+                    Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())),
+                );
+            }
+        }
+    }
+
+    pub fn session(&self, id: SessionId) -> Option<&Session> {
+        self.sessions.iter().filter(|s| s.id == id).next()
+    }
+
+    pub fn is_running(&self, id: SessionId) -> bool {
+        self.runtimes.contains_key(&id)
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.runtimes.len()
+    }
+
+    fn unique_name(&self, base: &str) -> String {
+        if !self.sessions.iter().any(|s| s.name == base) {
+            return base.to_string();
+        }
+        (2..)
+            .map(|n| format!("{base} {n}"))
+            .filter(|n| !self.sessions.iter().any(|s| &s.name == n))
+            .next()
+            .expect("free name")
+    }
+
+    pub fn create_session(&mut self, cx: &mut Context<Self>) -> SessionId {
+        let name = self.unique_name("New Session");
+        let session = Session::new(name);
+        let id = session.id;
+        if let Err(e) = self.store.save(&session) {
+            self.notice(None, format!("Could not save session: {e}"), cx);
+        }
+        self.sessions.push(session);
+        cx.notify();
+        id
+    }
+
+    pub fn duplicate_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        let Some(src) = self.session(id) else { return };
+        let name = self.unique_name(&format!("{} copy", src.name));
+        let copy = src.duplicate(name);
+        if let Err(e) = self.store.save(&copy) {
+            self.notice(None, format!("Could not save session: {e}"), cx);
+        }
+        self.sessions.push(copy);
+        cx.notify();
+    }
+
+    pub fn rename_session(&mut self, id: SessionId, name: String, cx: &mut Context<Self>) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        self.update_session(id, cx, |s| s.name = name);
+        if let Some(w) = self.windows.get(&id) {
+            let title = self.session(id).map(|s| s.name.clone()).unwrap_or_default();
+            let _ = w.update(cx, |_, window, _| window.set_window_title(&title));
+        }
+    }
+
+    pub fn delete_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.is_running(id) {
+            return;
+        }
+        if let Some(w) = self.windows.remove(&id) {
+            let _ = w.update(cx, |_, window, _| window.remove_window());
+        }
+        self.sessions.retain(|s| s.id != id);
+        self.dirty.remove(&id);
+        self.library.forget_session(id);
+        if let Err(e) = self.store.delete(id) {
+            self.notice(None, format!("Could not delete session file: {e}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Applies a change to a session and schedules saving it.
+    pub fn update_session(
+        &mut self,
+        id: SessionId,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Session),
+    ) {
+        if let Some(s) = self.sessions.iter_mut().filter(|s| s.id == id).next() {
+            f(s);
+            self.dirty.insert(id);
+            self.schedule_save(cx);
+            cx.notify();
+        }
+    }
+
+    /// Structural edits are refused while the session runs.
+    pub fn edit_graph(
+        &mut self,
+        id: SessionId,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Session) -> Result<(), GraphError>,
+    ) -> Result<(), GraphError> {
+        if self.is_running(id) {
+            return Err(GraphError::SessionRunning);
+        }
+        let mut result = Ok(());
+        self.update_session(id, cx, |s| result = f(s));
+        result
+    }
+
+    /// Updates block parameters; applied live when the session runs.
+    pub fn set_block_kind(
+        &mut self,
+        session: SessionId,
+        block: BlockId,
+        kind: BlockKind,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rt) = self.runtimes.get(&session) {
+            rt.set_params(block, &kind);
+        }
+        self.update_session(session, cx, |s| {
+            if let Some(b) = s.block_mut(block) {
+                b.kind = kind;
+            }
+        });
+    }
+
+    pub fn set_block_enabled(
+        &mut self,
+        session: SessionId,
+        block: BlockId,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rt) = self.runtimes.get(&session) {
+            rt.set_enabled(block, enabled);
+        }
+        self.update_session(session, cx, |s| {
+            if let Some(b) = s.block_mut(block) {
+                b.enabled = enabled;
+            }
+        });
+    }
+
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |state, cx| state.flush_saves(cx));
+        }));
+    }
+
+    pub fn flush_saves(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<SessionId> = self.dirty.drain().collect();
+        for id in ids {
+            if let Some(s) = self.session(id)
+                && let Err(e) = self.store.save(s)
+            {
+                self.notice(Some(id), format!("Could not save session: {e}"), cx);
+            }
+        }
+    }
+
+    pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.settings.save(&self.paths) {
+            self.notice(None, format!("Could not save settings: {e}"), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn notice(&mut self, session: Option<SessionId>, msg: String, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Notice(session, msg));
+    }
+
+    pub fn start_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.is_running(id) {
+            return;
+        }
+        self.flush_saves(cx);
+        let Some(session) = self.session(id).cloned() else {
+            return;
+        };
+        let opts = StartOptions {
+            default_folder: self.settings.recordings_folder.clone(),
+            local_offset: self.local_offset,
+        };
+        match SessionRuntime::start(&session, &opts) {
+            Ok(rt) => {
+                self.runtimes.insert(id, rt);
+            }
+            Err(e) => self.notice(Some(id), format!("Could not start session: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    pub fn stop_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        let Some(rt) = self.runtimes.remove(&id) else {
+            return;
+        };
+        cx.notify();
+        // Stopping joins threads and finishes files; do it off the UI thread.
+        let task = cx.background_spawn(async move { rt.stop() });
+        cx.spawn(async move |this, cx| {
+            let finished = task.await;
+            let _ = this.update(cx, |state, cx| {
+                for f in finished {
+                    if let Some(err) = &f.error {
+                        state.notice(Some(f.session_id), err.clone(), cx);
+                    }
+                    state.library.add(
+                        RecordingEntry {
+                            id: f.id,
+                            session_id: f.session_id,
+                            path: f.path.clone(),
+                            started_at: f.started_at,
+                            duration_ms: Some(f.duration_ms),
+                            format: f.format,
+                            channels: f.channels,
+                            status: RecordingStatus::Complete,
+                            error: f.error.clone(),
+                        },
+                        &f.peaks,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stops every session synchronously (used when quitting).
+    pub fn stop_all_blocking(&mut self) {
+        let runtimes: Vec<_> = self.runtimes.drain().collect();
+        for (_, rt) in runtimes {
+            for f in rt.stop() {
+                self.library.add(
+                    RecordingEntry {
+                        id: f.id,
+                        session_id: f.session_id,
+                        path: f.path.clone(),
+                        started_at: f.started_at,
+                        duration_ms: Some(f.duration_ms),
+                        format: f.format,
+                        channels: f.channels,
+                        status: RecordingStatus::Complete,
+                        error: f.error,
+                    },
+                    &f.peaks,
+                );
+            }
+        }
+    }
+}

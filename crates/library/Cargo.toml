@@ -1,0 +1,18 @@
+[package]
+name = "ar-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ar-graph.workspace = true
+ar-recorder.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+time.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+directories.workspace = true
+trash.workspace = true
