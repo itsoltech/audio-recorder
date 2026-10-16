@@ -1,5 +1,5 @@
 //! Buttons in the Console look, drawn by the app: the START/STOP transport
-//! pill, the key that creates something, a square icon key and the quiet
+//! pill, the key that creates something, square icon keys and the quiet
 //! text button next to them. Each returns a clickable element; the caller
 //! adds `on_click`.
 
@@ -12,9 +12,11 @@ use crate::theme::{self, Console};
 /// Height of every Console button.
 pub const BUTTON_H: f32 = 28.0;
 
-/// START or STOP, like the button in the session window's transport bar:
-/// outlined with a dot to start, filled with a square to stop.
-pub fn transport_button(id: impl Into<ElementId>, label: &str, stop: bool, c: &Console, fg: Hsla) -> Stateful<Div> {
+/// The pill of a START/STOP button, filled with the record red by `fill`
+/// (0 outlined, 1 filled, between while it changes); the mark and the
+/// label are the caller's children.
+pub fn transport_pill(id: impl Into<ElementId>, fill: f32, c: &Console, fg: Hsla) -> Stateful<Div> {
+    let record = c.record;
     div()
         .id(id)
         .h(px(BUTTON_H))
@@ -26,17 +28,27 @@ pub fn transport_button(id: impl Into<ElementId>, label: &str, stop: bool, c: &C
         .rounded_full()
         .cursor_pointer()
         .border_1()
-        .border_color(c.record)
+        .border_color(record)
         .font_family(theme::CONDENSED)
         .font_weight(FontWeight::BOLD)
         .text_size(px(13.))
+        .bg(record.opacity(fill))
+        .text_color(if fill > 0.5 { white() } else { fg })
         .map(|d| {
-            if stop {
-                d.bg(c.record).text_color(white()).hover(|d| d.opacity(0.9))
+            if fill == 0.0 {
+                d.hover(move |d| d.bg(record.opacity(0.12)))
+            } else if fill == 1.0 {
+                d.hover(|d| d.opacity(0.9))
             } else {
-                d.text_color(fg).hover(|d| d.bg(c.record.opacity(0.12)))
+                d
             }
         })
+}
+
+/// START or STOP, like the button in the session window's transport bar:
+/// outlined with a dot to start, filled with a square to stop.
+pub fn transport_button(id: impl Into<ElementId>, label: &str, stop: bool, c: &Console, fg: Hsla) -> Stateful<Div> {
+    transport_pill(id, if stop { 1.0 } else { 0.0 }, c, fg)
         .child(if stop {
             div().size(px(8.)).bg(white())
         } else {
@@ -95,6 +107,24 @@ pub fn icon_key(id: impl Into<ElementId>, icon: impl Into<Icon>, cx: &App) -> St
         .text_color(muted)
         .hover(move |d| d.bg(hover).text_color(fg))
         .child(icon.into().small())
+}
+
+/// A small key in a module's header, e.g. bypass. Pressing it does not
+/// grab the module.
+pub fn module_key(id: impl Into<ElementId>, icon: impl Into<Icon>, color: Hsla, cx: &App) -> Stateful<Div> {
+    let hover = cx.theme().accent;
+    div()
+        .id(id)
+        .size(px(18.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(icon.into().xsmall().text_color(color))
 }
 
 /// The quiet alternative next to a transport button.

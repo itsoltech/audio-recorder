@@ -14,14 +14,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::menu::{self, ConsoleMenu};
-use crate::components::{Hint, SectionTitle};
+use crate::components::buttons::transport_pill;
+use crate::components::{Hint, Led, SectionTitle, TapeCounter, Title};
 use crate::editor::{DragPreview, EditorEvent, GraphEditor, LibraryDrag, Selection};
 use crate::inspector::{Inspector, InspectorEvent};
 use crate::live::{SessionLive, format_counter};
 use crate::motion::{self, Swap, Tween};
 use crate::recordings::{RecordingsPanel, take_chip, take_menu};
 use crate::state::{AppEvent, AppState};
-use crate::theme;
+use crate::theme::{self, ModuleSurface as _};
 use crate::ui;
 
 /// Height of the transport bar, which is also the window's title bar.
@@ -220,15 +221,7 @@ impl SessionWindow {
                 count(BlockState::Waiting),
             )
         };
-        let (status, led) = if !running {
-            ("Stopped".to_string(), c.led_off)
-        } else if errors > 0 {
-            (format!("{errors} module(s) with errors"), c.led_red)
-        } else if waiting > 0 {
-            (format!("Waiting for {waiting} source(s)"), c.led_amber)
-        } else {
-            ("Running".to_string(), c.led_green)
-        };
+        let (status, led) = ui::session_status(running, errors, waiting, &c);
         self.start_label.set(if running { "STOP" } else { "START" }.into(), motion::QUICK, cx);
         self.start_mark.set(running, motion::FAST, cx);
         self.status.set(status.into(), motion::QUICK, cx);
@@ -254,39 +247,17 @@ impl SessionWindow {
                 .opacity(e)
                 .map(|d| if square { d.bg(white()) } else { d.rounded_full().bg(c.record) })
         }));
-        let start = div()
-            .id("start")
-            .h(px(28.))
-            .px(px(14.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded_full()
-            .cursor_pointer()
-            .font_family(theme::CONDENSED)
-            .font_weight(FontWeight::BOLD)
-            .text_size(px(13.))
-            .border_1()
-            .border_color(c.record)
-            .bg(c.record.opacity(fill))
-            .when(fill > 0.5, |d| d.text_color(white()))
-            .when(!running && fill == 0.0, |d| d.hover(|d| d.bg(c.record.opacity(0.12))))
+        let start = transport_pill("start", fill, &c, theme.foreground)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_run(cx)))
             .child(mark)
             .child(motion::text_swap(&self.start_label));
-        let counter = div()
+        let counter = TapeCounter::new()
+            .dim(!running)
             .px(px(10.))
             .py(px(3.))
-            .rounded(px(4.))
-            .bg(c.counter_bg)
-            .border_1()
-            .border_color(black())
-            .font_family(theme.mono_font_family.clone())
-            .font_weight(FontWeight::MEDIUM)
             .text_size(px(15.))
             .line_height(px(COUNTER_LINE))
-            .text_color(if running { c.counter_text } else { c.counter_text.opacity(0.5) })
             .child(h_flex().children(self.counter.iter().map(|digit| {
                 if digit.current().is_ascii_digit() {
                     motion::reel_digit(digit, px(COUNTER_LINE))
@@ -311,21 +282,13 @@ impl SessionWindow {
                     .h_full()
                     .flex_1()
                     .gap(px(14.))
-                    .child(
-                        div()
-                            .font_family(theme::CONDENSED)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.))
-                            .max_w(px(260.))
-                            .truncate()
-                            .child(name),
-                    )
+                    .child(Title::new(name).max_w(px(260.)).truncate())
                     .child(start)
                     .child(counter)
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .child(div().size(px(7.)).rounded_full().bg(led))
+                            .child(Led::new(led))
                             .child(
                                 div()
                                     .text_sm()
@@ -386,9 +349,8 @@ impl SessionWindow {
                     .justify_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .bg(c.module)
-                    .border_1()
-                    .border_color(if open { theme.ring } else { c.module_line })
+                    .module_surface(&c)
+                    .when(open, |d| d.border_color(theme.ring))
                     .hover(|d| d.bg(theme.accent))
                     .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -489,9 +451,7 @@ impl SessionWindow {
                                     .size(px(30.))
                                     .flex_none()
                                     .rounded(px(6.))
-                                    .bg(c.module)
-                                    .border_1()
-                                    .border_color(c.module_line)
+                                    .module_surface(&c)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -534,8 +494,7 @@ impl SessionWindow {
         let open = self.takes_height.value();
         let count = match entries.len() {
             0 => "none yet".to_string(),
-            1 => "1 take".to_string(),
-            n => format!("{n} takes"),
+            n => ui::plural(n, "take"),
         };
         v_flex()
             .flex_none()

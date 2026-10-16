@@ -11,7 +11,7 @@ mod text;
 mod waveform;
 
 pub use choice::{ChoiceButtons, OptionRow};
-pub use indicators::LevelBar;
+pub use indicators::{LevelBar, Led, TapeCounter};
 pub use info::InfoTip;
-pub use text::{Hint, LabeledValue, SectionTitle};
+pub use text::{Hint, LabeledValue, SectionTitle, Title};
 pub use waveform::Waveform;

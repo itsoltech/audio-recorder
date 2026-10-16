@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::components::menu::{self, ConsoleMenu, MenuEntry};
 use crate::components::{Hint, Waveform, dialogs};
-use crate::theme;
+use crate::theme::{self, ModuleSurface as _};
 use crate::live::format_clock;
 use crate::state::AppState;
 
@@ -336,9 +336,7 @@ pub fn take_chip(
         .pl_1()
         .pr_3()
         .rounded(px(6.))
-        .bg(c.module)
-        .border_1()
-        .border_color(c.module_line)
+        .module_surface(&c)
         .child(
             Button::new(("chip-play", id.as_u128() as u64))
                 .icon(if playing { IconName::Pause } else { IconName::Play })

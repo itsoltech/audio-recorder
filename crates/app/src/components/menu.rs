@@ -9,7 +9,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::theme;
+use crate::theme::{self, ModuleSurface as _};
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -242,9 +242,7 @@ impl Render for ConsoleMenu {
             .p(px(6.))
             .gap(px(1.))
             .rounded(px(8.))
-            .bg(c.module)
-            .border_1()
-            .border_color(c.module_line)
+            .module_surface(&c)
             .shadow_lg()
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))

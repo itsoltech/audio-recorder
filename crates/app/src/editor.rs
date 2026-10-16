@@ -15,12 +15,14 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, WindowExt, h_f
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::components::Led;
+use crate::components::buttons::module_key;
 use crate::graphs;
 use crate::layout::{self, Grid};
 use crate::live::{SessionLive, meter_pos};
 use crate::motion::{self, Tween};
 use crate::state::AppState;
-use crate::theme::{self, Console};
+use crate::theme::{self, Console, ModuleSurface as _};
 use crate::ui;
 use crate::wires::Wire;
 
@@ -545,9 +547,7 @@ impl GraphEditor {
             .gap_1()
             .p_1()
             .rounded(px(8.))
-            .bg(c.module)
-            .border_1()
-            .border_color(c.module_line)
+            .module_surface(&c)
             .shadow_md()
             // Clicks here must not pan the canvas.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -657,18 +657,13 @@ impl GraphEditor {
             .flatten();
         let expand = graphs::has_graph(&block.kind).then(|| {
             let session_id = self.session;
-            div()
-                .id(("expand", id.as_u128() as u64))
-                .size(px(18.))
-                .flex_none()
-                .rounded(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|d| d.bg(theme.accent))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
+            module_key(
+                ("expand", id.as_u128() as u64),
+                if expanded { Lucide::FoldVertical } else { Lucide::UnfoldVertical },
+                theme.muted_foreground,
+                cx,
+            )
+            .on_click(move |_, _, cx| {
                     AppState::global(cx).update(cx, |s, cx| {
                         s.update_session(session_id, cx, |sess| {
                             if let Some(b) = sess.block_mut(id) {
@@ -680,37 +675,22 @@ impl GraphEditor {
                 .tooltip(move |window, cx| {
                     Tooltip::new(if expanded { "Hide graph" } else { "Show graph" }).build(window, cx)
                 })
-                .child(
-                    Icon::new(if expanded { Lucide::FoldVertical } else { Lucide::UnfoldVertical })
-                        .xsmall()
-                        .text_color(theme.muted_foreground),
-                )
         });
         let session_id = self.session;
         let enabled = block.enabled;
         let bypass = bypassable.then(|| {
-            div()
-                .id(("bypass", id.as_u128() as u64))
-                .size(px(18.))
-                .flex_none()
-                .rounded(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|d| d.bg(theme.accent))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
+            module_key(
+                ("bypass", id.as_u128() as u64),
+                Lucide::Power,
+                if enabled { c.value } else { theme.muted_foreground },
+                cx,
+            )
+            .on_click(move |_, _, cx| {
                     AppState::global(cx).update(cx, |s, cx| s.set_block_enabled(session_id, id, !enabled, cx));
                 })
                 .tooltip(move |window, cx| {
                     Tooltip::new(if enabled { "Bypass" } else { "Turn on" }).build(window, cx)
                 })
-                .child(
-                    Icon::new(Lucide::Power)
-                        .xsmall()
-                        .text_color(if enabled { c.value } else { theme.muted_foreground }),
-                )
         });
         let ring = theme.ring;
         let port_ring = c.port;
@@ -730,9 +710,8 @@ impl GraphEditor {
                 v_flex()
                     .size_full()
                     .rounded(px(6.))
-                    .bg(c.module)
-                    .border_1()
-                    .border_color(if selected { ring } else { c.module_line })
+                    .module_surface(&c)
+                    .when(selected, |d| d.border_color(ring))
                     .map(|d| {
                         if selected {
                             d.shadow(vec![BoxShadow {
@@ -764,14 +743,7 @@ impl GraphEditor {
                             .child(div().flex_1())
                             .children(expand)
                             .children(bypass)
-                            .child(
-                                div()
-                                    .mt(px(5.))
-                                    .size(px(7.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(led.unwrap_or(c.led_off)),
-                            ),
+                            .child(Led::new(led.unwrap_or(c.led_off)).mt(px(5.))),
                     )
                     .child(
                         h_flex()

@@ -11,10 +11,11 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::components::buttons::{text_button, transport_button};
+use crate::components::{Led, TapeCounter};
 use crate::live::format_counter;
 use crate::motion;
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ModuleSurface as _};
 use crate::ui::app_key;
 
 const WIDTH: f32 = 372.0;
@@ -210,9 +211,9 @@ impl Render for CallPrompt {
                 format_counter(state.runtimes.get(session).map_or(0.0, |r| r.seconds())),
             ),
         };
-        let led = div().size(px(8.)).flex_none().rounded_full();
         let led = if calling {
-            led.bg(c.record)
+            Led::new(c.record)
+                .size(px(8.))
                 .with_animation(
                     "call-led",
                     Animation::new(Duration::from_millis(1600)).repeat(),
@@ -220,7 +221,7 @@ impl Render for CallPrompt {
                 )
                 .into_any_element()
         } else {
-            led.bg(muted.opacity(0.6)).into_any_element()
+            Led::new(muted.opacity(0.6)).size(px(8.)).into_any_element()
         };
         let header = h_flex()
             .h(px(30.))
@@ -250,16 +251,13 @@ impl Render for CallPrompt {
                     .child(corner),
             )
             .child(
-                div()
+                TapeCounter::new()
                     .px(px(6.))
+                    .py_0()
                     .rounded(px(3.))
-                    .bg(c.counter_bg)
-                    .border_1()
-                    .border_color(black())
-                    .font_family(theme.mono_font_family.clone())
+                    .font_weight(FontWeight::NORMAL)
                     .text_size(px(11.))
                     .line_height(px(16.))
-                    .text_color(c.counter_text)
                     .child(counter),
             );
         let line = |d: Div| d.text_size(px(13.5)).font_weight(FontWeight::MEDIUM);
@@ -357,9 +355,7 @@ impl Render for CallPrompt {
                     .w_full()
                     .rounded(px(10.))
                     .overflow_hidden()
-                    .bg(c.module)
-                    .border_1()
-                    .border_color(c.module_line)
+                    .module_surface(&c)
                     .shadow(vec![BoxShadow {
                         color: black().opacity(0.22),
                         offset: point(px(0.), px(4.)),

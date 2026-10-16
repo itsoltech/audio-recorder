@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::app_picker::{AppPicker, SelectedApp};
 use crate::graphs::{self, ResponseGraph};
 use crate::components::{
-    ChoiceButtons, Hint, InfoTip, LabeledValue, LevelBar, OptionRow, SectionTitle, dialogs,
+    ChoiceButtons, Hint, InfoTip, LabeledValue, LevelBar, OptionRow, SectionTitle, Title, dialogs,
 };
 use crate::help;
 use crate::live::{SessionLive, meter_pos};
@@ -742,13 +742,7 @@ impl Render for Inspector {
                 h_flex()
                     .gap_2()
                     .pt_1()
-                    .child(
-                        div()
-                            .font_family(theme::CONDENSED)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_sm()
-                            .child(block.kind.title()),
-                    )
+                    .child(Title::new(block.kind.title()).text_sm())
                     .child(Hint::new(state_label).text_sm())
                     .when(processor, |d| {
                         d.child(div().flex_1()).child(

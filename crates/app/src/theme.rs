@@ -137,6 +137,16 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     .into()
 }
 
+/// The face of a module: its color and outline. Radius and padding are
+/// the caller's.
+pub trait ModuleSurface: Styled + Sized {
+    fn module_surface(self, c: &Console) -> Self {
+        self.bg(c.module).border_1().border_color(c.module_line)
+    }
+}
+
+impl<T: Styled> ModuleSurface for T {}
+
 /// The module name on a strip of masking tape.
 pub fn tape(text: impl Into<SharedString>, faded: bool, c: &Console) -> Div {
     div()

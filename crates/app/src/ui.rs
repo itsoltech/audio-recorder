@@ -7,6 +7,7 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
 use crate::state::AppState;
+use crate::theme::Console;
 
 pub fn ok_color() -> Hsla {
     rgb(0x3cc477).into()
@@ -18,6 +19,24 @@ pub fn warn_color() -> Hsla {
 
 pub fn error_color() -> Hsla {
     rgb(0xef4b4b).into()
+}
+
+/// "1 take", "4 takes".
+pub fn plural(n: usize, word: &str) -> String {
+    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
+}
+
+/// State of a session in words, and the color of its LED.
+pub fn session_status(running: bool, errors: usize, waiting: usize, c: &Console) -> (String, Hsla) {
+    if !running {
+        ("Stopped".into(), c.led_off)
+    } else if errors > 0 {
+        (format!("{} with errors", plural(errors, "module")), c.led_red)
+    } else if waiting > 0 {
+        (format!("Waiting for {}", plural(waiting, "source")), c.led_amber)
+    } else {
+        ("Running".into(), c.led_green)
+    }
 }
 
 /// Name written on the module when the user has not given one.

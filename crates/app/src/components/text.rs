@@ -5,6 +5,39 @@ use gpui_kit::*;
 
 use super::InfoTip;
 
+/// Name of a window or a module in the condensed face, 15 px by default.
+#[derive(IntoElement)]
+pub struct Title {
+    text: SharedString,
+    style: StyleRefinement,
+}
+
+impl Title {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            style: StyleRefinement::default(),
+        }
+    }
+}
+
+impl Styled for Title {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Title {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .font_family(crate::theme::CONDENSED)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(15.))
+            .refine_style(&self.style)
+            .child(self.text)
+    }
+}
+
 /// Small uppercase heading above a group of controls.
 #[derive(IntoElement)]
 pub struct SectionTitle {

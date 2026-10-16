@@ -21,11 +21,11 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::components::buttons::{icon_key, key_button, transport_button};
 use crate::components::menu::{self, ConsoleMenu, MenuEntry};
-use crate::components::{ChoiceButtons, Hint, dialogs};
+use crate::components::{ChoiceButtons, Hint, Led, TapeCounter, Title, dialogs};
 use crate::live::format_counter;
 use crate::session_window::open_session_window;
 use crate::state::{AppEvent, AppState};
-use crate::theme::{self, Console};
+use crate::theme::{self, Console, ModuleSurface as _};
 use crate::ui;
 
 /// Height of the title bar, as in the session window.
@@ -97,11 +97,6 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
         takes: takes.clone().count(),
         last_take: takes.map(|r| r.started_at).max(),
     })
-}
-
-/// "1 take", "4 takes".
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
 /// When a take started: the time for today and yesterday, otherwise the
@@ -326,19 +321,13 @@ impl SessionsWindow {
                     .h_full()
                     .flex_1()
                     .gap(px(10.))
-                    .child(
-                        div()
-                            .font_family(theme::CONDENSED)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.))
-                            .child("Sessions"),
-                    )
-                    .when(!cards.is_empty(), |d| d.child(Hint::new(plural(cards.len(), "session")).text_sm()))
+                    .child(Title::new("Sessions"))
+                    .when(!cards.is_empty(), |d| d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm()))
                     .when(running > 0, |d| {
                         d.child(
                             h_flex()
                                 .gap(px(6.))
-                                .child(div().size(px(7.)).rounded_full().bg(c.led_green))
+                                .child(Led::new(c.led_green))
                                 .child(Hint::new(format!("{running} running")).text_sm()),
                         )
                     })
@@ -369,40 +358,16 @@ impl SessionsWindow {
         let offset = AppState::global(cx).read(cx).local_offset;
         let id = card.id;
         let key = id.as_u128() as u64;
-        let led = if !card.running {
-            c.led_off
-        } else if card.errors > 0 {
-            c.led_red
-        } else if card.waiting > 0 {
-            c.led_amber
-        } else {
-            c.led_green
-        };
+        let (status, led) = ui::session_status(card.running, card.errors, card.waiting, &c);
         let hover_line = theme::mix(c.module_line, theme.foreground, 0.25);
         let side = if card.running {
-            let status = if card.errors > 0 {
-                format!("{} with errors", plural(card.errors, "module"))
-            } else if card.waiting > 0 {
-                format!("Waiting for {}", plural(card.waiting, "source"))
-            } else {
-                "Running".to_string()
-            };
             v_flex()
                 .items_end()
                 .gap(px(4.))
                 .child(
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .bg(c.counter_bg)
-                        .border_1()
-                        .border_color(black())
-                        .font_family(theme.mono_font_family.clone())
-                        .font_weight(FontWeight::MEDIUM)
+                    TapeCounter::new()
                         .text_size(px(13.))
                         .line_height(px(16.))
-                        .text_color(c.counter_text)
                         .child(format_counter(card.seconds)),
                 )
                 .child(Hint::new(status))
@@ -412,7 +377,7 @@ impl SessionsWindow {
                 Some(t) => v_flex()
                     .items_end()
                     .gap(px(3.))
-                    .child(div().text_sm().child(plural(card.takes, "take")))
+                    .child(div().text_sm().child(ui::plural(card.takes, "take")))
                     .child(Hint::new(format!("last {}", when(t, offset)))),
             }
         };
@@ -423,9 +388,7 @@ impl SessionsWindow {
             .pr(px(8.))
             .py(px(12.))
             .rounded(px(8.))
-            .bg(c.module)
-            .border_1()
-            .border_color(c.module_line)
+            .module_surface(&c)
             .cursor_pointer()
             .hover(move |d| d.border_color(hover_line))
             .on_click(move |_, _, cx| open_session_window(id, cx))
@@ -433,7 +396,7 @@ impl SessionsWindow {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.open_menu(id, ev.position, window, cx)),
             )
-            .child(div().size(px(8.)).flex_none().rounded_full().bg(led))
+            .child(Led::new(led).size(px(8.)))
             .child(
                 v_flex()
                     .flex_1()
@@ -497,7 +460,7 @@ impl SessionsWindow {
                     .border_1()
                     .border_dashed()
                     .border_color(c.module_line)
-                    .child(div().size(px(8.)).flex_none().rounded_full().bg(c.led_off))
+                    .child(Led::new(c.led_off).size(px(8.)))
                     .child(
                         v_flex()
                             .gap(px(8.))
@@ -510,13 +473,7 @@ impl SessionsWindow {
                 v_flex()
                     .items_center()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .font_family(theme::CONDENSED)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(17.))
-                            .child("No sessions yet"),
-                    )
+                    .child(Title::new("No sessions yet").text_size(px(17.)))
                     .child(
                         div()
                             .max_w(px(340.))
@@ -541,7 +498,7 @@ fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
         let takes = s.library.items.iter().filter(|r| r.session_id == id).count();
         (
             s.session(id).map(|s| s.name.clone()).unwrap_or_default(),
-            format!("{} · {}", plural(modules, "module"), plural(takes, "take")),
+            format!("{} · {}", ui::plural(modules, "module"), ui::plural(takes, "take")),
             s.is_running(id),
         )
     };
