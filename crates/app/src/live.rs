@@ -48,7 +48,7 @@ impl SessionLive {
                 cx.background_executor()
                     .timer(Duration::from_millis(33))
                     .await;
-                if this.update(cx, |live, cx| live.refresh(cx)).is_err() {
+                if this.update(cx, SessionLive::refresh).is_err() {
                     break;
                 }
             }

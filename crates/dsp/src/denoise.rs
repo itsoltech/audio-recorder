@@ -6,8 +6,8 @@ use crate::{AudioBuf, ParamCodec, Processor, QUANTUM, one_pole_coef};
 const FRAME: usize = nnnoiseless::FRAME_SIZE; // 480 samples at 48 kHz
 const SCALE: f32 = 32768.0;
 
-/// RNNoise speech denoiser, one model state per channel. Collects two
-/// quanta into one RNNoise frame, so it adds one frame of latency.
+/// `RNNoise` speech denoiser, one model state per channel. Collects two
+/// quanta into one `RNNoise` frame, so it adds one frame of latency.
 pub struct Denoise {
     states: [Box<DenoiseState<'static>>; 2],
     input: [[f32; FRAME]; 2],

@@ -102,6 +102,7 @@ fn curve_controls(a: P, b: P) -> [P; 4] {
     [a, point(a.x + dx, a.y), point(b.x - dx, b.y), b]
 }
 
+#[expect(clippy::many_single_char_names, reason = "the usual names of the Bézier formula")]
 fn bezier(c: [P; 4], t: f32) -> P {
     let u = 1.0 - t;
     let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
@@ -115,10 +116,10 @@ fn bezier(c: [P; 4], t: f32) -> P {
 fn corners(a: P, b: P) -> Vec<P> {
     let ((ax, ay), (bx, by)) = (xy(a), xy(b));
     let pts = if bx - ax >= 2.0 * STUB {
-        let mid = (ax + bx) / 2.0;
+        let mid = f32::midpoint(ax, bx);
         vec![a, p(mid, ay), p(mid, by), b]
     } else {
-        let (x1, x2, ym) = (ax + STUB, bx - STUB, (ay + by) / 2.0);
+        let (x1, x2, ym) = (ax + STUB, bx - STUB, f32::midpoint(ay, by));
         vec![a, p(x1, ay), p(x1, ym), p(x2, ym), p(x2, by), b]
     };
     // Aligned ports give zero-length segments; drop their duplicate points.

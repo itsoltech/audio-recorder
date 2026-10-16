@@ -51,7 +51,7 @@ pub fn arrange(
         .map(|(_, c)| *c)
         .max()
         .unwrap_or(1);
-    for (id, c) in column.iter_mut() {
+    for (id, c) in &mut column {
         if terminal(id) {
             *c = last;
         }

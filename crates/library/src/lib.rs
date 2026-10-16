@@ -24,9 +24,7 @@ impl Paths {
     pub fn detect() -> Self {
         let dirs = directories::ProjectDirs::from("dev", APP_NAME, APP_NAME);
         let data = dirs
-            .as_ref()
-            .map(|d| d.data_dir().to_path_buf())
-            .unwrap_or_else(|| std::env::temp_dir().join(APP_NAME));
+            .as_ref().map_or_else(|| std::env::temp_dir().join(APP_NAME), |d| d.data_dir().to_path_buf());
         let music = directories::UserDirs::new()
             .and_then(|u| {
                 u.audio_dir()
@@ -304,11 +302,11 @@ impl Library {
     }
 
     pub fn get(&self, id: Uuid) -> Option<&RecordingEntry> {
-        self.items.iter().filter(|r| r.id == id).next()
+        self.items.iter().find(|r| r.id == id)
     }
 
     fn get_mut(&mut self, id: Uuid) -> Option<&mut RecordingEntry> {
-        self.items.iter_mut().filter(|r| r.id == id).next()
+        self.items.iter_mut().find(|r| r.id == id)
     }
 
     pub fn for_session(&self, id: SessionId) -> Vec<RecordingEntry> {
@@ -318,7 +316,7 @@ impl Library {
             .filter(|r| r.session_id == id)
             .cloned()
             .collect();
-        v.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        v.sort_by_key(|r| std::cmp::Reverse(r.started_at));
         v
     }
 
@@ -350,7 +348,7 @@ impl Library {
         let bytes = std::fs::read(self.peaks_file(id)).ok()?;
         Some(
             bytes
-                .chunks_exact(8)
+                .as_chunks::<8>().0.iter()
                 .map(|c| {
                     (
                         f32::from_le_bytes(c[0..4].try_into().expect("4 bytes")),

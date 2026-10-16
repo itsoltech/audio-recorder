@@ -44,7 +44,7 @@ impl ParamBank {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled as u32, Ordering::Relaxed);
+        self.enabled.store(u32::from(enabled), Ordering::Relaxed);
     }
 
     pub fn enabled(&self) -> bool {
@@ -60,7 +60,7 @@ pub trait ParamCodec: Sized {
 
 impl ParamCodec for VolumeParams {
     fn encode(&self) -> Vec<f32> {
-        vec![self.gain_db, self.muted as u8 as f32]
+        vec![self.gain_db, f32::from(u8::from(self.muted))]
     }
     fn decode(v: &[f32]) -> Self {
         Self {

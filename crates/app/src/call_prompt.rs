@@ -56,12 +56,12 @@ fn sessions_with(app: &AppRef, cx: &App) -> Vec<(SessionId, String)> {
 }
 
 /// Reacts to apps starting and stopping a call.
-pub fn microphone_changed(started: Vec<AppRef>, stopped: Vec<String>, cx: &mut App) {
+pub fn microphone_changed(started: Vec<AppRef>, stopped: &[String], cx: &mut App) {
     if !AppState::global(cx).read(cx).settings.suggest_recording {
         return;
     }
     cx.default_global::<CallPrompts>();
-    for key in &stopped {
+    for key in stopped {
         close(key, cx);
         let ended: Vec<(SessionId, AppRef)> = cx
             .global::<CallPrompts>()
@@ -208,7 +208,7 @@ impl Render for CallPrompt {
             }
             Prompt::Stop { session, .. } => (
                 "REC".to_string(),
-                format_counter(state.runtimes.get(session).map_or(0.0, |r| r.seconds())),
+                format_counter(state.runtimes.get(session).map_or(0.0, super::runtime::SessionRuntime::seconds)),
             ),
         };
         let led = if calling {

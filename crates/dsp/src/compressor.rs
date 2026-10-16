@@ -55,7 +55,7 @@ impl Processor for Compressor {
         let mut last = Dynamics::default();
         let [l, r] = &mut buf.ch;
         for (a, b) in l.iter_mut().zip(r.iter_mut()) {
-            let sq = 0.5 * (*a * *a + *b * *b);
+            let sq = f32::midpoint(*a * *a, *b * *b);
             let coef = if sq > self.env_sq {
                 self.attack
             } else {

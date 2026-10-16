@@ -167,7 +167,7 @@ impl AppState {
                     break;
                 };
                 if !started.is_empty() || !stopped.is_empty() {
-                    cx.update(|cx| crate::call_prompt::microphone_changed(started, stopped, cx));
+                    cx.update(|cx| crate::call_prompt::microphone_changed(started, &stopped, cx));
                 }
                 cx.background_executor().timer(Duration::from_secs(3)).await;
             }
@@ -253,7 +253,7 @@ impl AppState {
     }
 
     pub fn session(&self, id: SessionId) -> Option<&Session> {
-        self.sessions.iter().filter(|s| s.id == id).next()
+        self.sessions.iter().find(|s| s.id == id)
     }
 
     pub fn is_running(&self, id: SessionId) -> bool {
@@ -268,10 +268,10 @@ impl AppState {
         if !self.sessions.iter().any(|s| s.name == base) {
             return base.to_string();
         }
-        (2..)
+        // With n sessions one of "base 2" … "base n+1" is free.
+        (2..=self.sessions.len() + 1)
             .map(|n| format!("{base} {n}"))
-            .filter(|n| !self.sessions.iter().any(|s| &s.name == n))
-            .next()
+            .find(|n| !self.sessions.iter().any(|s| &s.name == n))
             .expect("free name")
     }
 
@@ -280,7 +280,7 @@ impl AppState {
         let session = Session::new(name);
         let id = session.id;
         if let Err(e) = self.store.save(&session) {
-            self.notice(None, format!("Could not save session: {e}"), cx);
+            Self::notice(None, format!("Could not save session: {e}"), cx);
         }
         self.sessions.push(session);
         cx.notify();
@@ -292,13 +292,13 @@ impl AppState {
         let name = self.unique_name(&format!("{} copy", src.name));
         let copy = src.duplicate(name);
         if let Err(e) = self.store.save(&copy) {
-            self.notice(None, format!("Could not save session: {e}"), cx);
+            Self::notice(None, format!("Could not save session: {e}"), cx);
         }
         self.sessions.push(copy);
         cx.notify();
     }
 
-    pub fn rename_session(&mut self, id: SessionId, name: String, cx: &mut Context<Self>) {
+    pub fn rename_session(&mut self, id: SessionId, name: &str, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
         if name.is_empty() {
             return;
@@ -321,7 +321,7 @@ impl AppState {
         self.dirty.remove(&id);
         self.library.forget_session(id);
         if let Err(e) = self.store.delete(id) {
-            self.notice(None, format!("Could not delete session file: {e}"), cx);
+            Self::notice(None, format!("Could not delete session file: {e}"), cx);
         }
         cx.notify();
     }
@@ -333,7 +333,7 @@ impl AppState {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Session),
     ) {
-        if let Some(s) = self.sessions.iter_mut().filter(|s| s.id == id).next() {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
             f(s);
             self.dirty.insert(id);
             self.schedule_save(cx);
@@ -396,7 +396,7 @@ impl AppState {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            let _ = this.update(cx, |state, cx| state.flush_saves(cx));
+            let _ = this.update(cx, AppState::flush_saves);
         }));
     }
 
@@ -406,19 +406,19 @@ impl AppState {
             if let Some(s) = self.session(id)
                 && let Err(e) = self.store.save(s)
             {
-                self.notice(Some(id), format!("Could not save session: {e}"), cx);
+                Self::notice(Some(id), format!("Could not save session: {e}"), cx);
             }
         }
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = self.settings.save(&self.paths) {
-            self.notice(None, format!("Could not save settings: {e}"), cx);
+            Self::notice(None, format!("Could not save settings: {e}"), cx);
         }
         cx.notify();
     }
 
-    pub fn notice(&mut self, session: Option<SessionId>, msg: String, cx: &mut Context<Self>) {
+    pub fn notice(session: Option<SessionId>, msg: String, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Notice(session, msg));
     }
 
@@ -434,12 +434,9 @@ impl AppState {
             default_folder: self.settings.recordings_folder.clone(),
             local_offset: self.local_offset,
         };
-        match SessionRuntime::start(&session, &opts) {
-            Ok(rt) => {
-                self.runtimes.insert(id, rt);
-            }
-            Err(e) => self.notice(Some(id), format!("Could not start session: {e}"), cx),
-        }
+        // Problems with single modules show on the modules; the session
+        // itself always starts.
+        self.runtimes.insert(id, SessionRuntime::start(&session, &opts));
         cx.notify();
     }
 
@@ -455,7 +452,7 @@ impl AppState {
             let _ = this.update(cx, |state, cx| {
                 for f in finished {
                     if let Some(err) = &f.error {
-                        state.notice(Some(f.session_id), err.clone(), cx);
+                        Self::notice(Some(f.session_id), err.clone(), cx);
                     }
                     state.library.add(
                         RecordingEntry {

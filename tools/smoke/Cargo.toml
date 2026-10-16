@@ -13,3 +13,6 @@ ar-recorder.workspace = true
 ar-analyze.workspace = true
 rtrb.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

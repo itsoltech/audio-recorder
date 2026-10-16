@@ -29,3 +29,6 @@ file-rotate.workspace = true
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 raw-window-handle = "0.6"
+
+[lints]
+workspace = true

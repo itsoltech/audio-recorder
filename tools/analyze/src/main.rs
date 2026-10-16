@@ -1,3 +1,9 @@
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command-line tool reports on stdout and stderr"
+)]
+
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -26,11 +32,11 @@ fn main() -> Result<()> {
             let r = continuity(&audio[ch], sr, freq);
             println!(
                 "duration: {:.3} s",
-                r.samples as f64 / sr as f64
+                r.samples as f64 / f64::from(sr)
             );
             println!("discontinuities: {}", r.discontinuities.len());
             for p in r.discontinuities.iter().take(50) {
-                println!("  at {:.4} s", *p as f64 / sr as f64);
+                println!("  at {:.4} s", *p as f64 / f64::from(sr));
             }
             if !r.discontinuities.is_empty() {
                 std::process::exit(1);

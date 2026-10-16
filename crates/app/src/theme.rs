@@ -82,6 +82,7 @@ fn hex(v: u32) -> Hsla {
     rgb(v).into()
 }
 
+#[expect(clippy::unreadable_literal, reason = "colors are RGB hex codes, as in the theme file")]
 pub fn console(cx: &App) -> Console {
     if cx.theme().is_dark() {
         Console {

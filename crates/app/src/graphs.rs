@@ -140,9 +140,7 @@ impl RenderOnce for ResponseGraph {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = theme::console(cx);
         let mono = cx.theme().mono_font_family.clone();
-        let labels: Vec<Div> = if !self.labels {
-            Vec::new()
-        } else {
+        let labels: Vec<Div> = if self.labels {
             match &self.plot {
                 Plot::Transfer { .. } => (1..6)
                     .flat_map(|i| {
@@ -165,6 +163,8 @@ impl RenderOnce for ResponseGraph {
                     v
                 }
             }
+        } else {
+            Vec::new()
         };
         let plot = self.plot;
         div()
@@ -177,7 +177,7 @@ impl RenderOnce for ResponseGraph {
             .border_color(black())
             .refine_style(&self.style)
             .child(
-                canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&plot, bounds, &c, window))
+                canvas(|_, _, _| {}, move |bounds, (), window, _| paint(&plot, bounds, &c, window))
                     .size_full(),
             )
             .children(labels)

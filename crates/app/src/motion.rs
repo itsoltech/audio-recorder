@@ -113,6 +113,7 @@ impl Tween {
 
     /// Moves to `to` from wherever the value is now, so an interrupted
     /// transition turns around smoothly.
+    #[expect(clippy::float_cmp, reason = "the same target as before is not a new transition")]
     pub fn go(&mut self, to: f32, duration: Duration, ease: Ease, cx: &App) {
         if to == self.to {
             return;

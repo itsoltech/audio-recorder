@@ -79,17 +79,17 @@ impl BlockKind {
     /// Default instances of every block kind, in library order.
     pub fn library() -> Vec<BlockKind> {
         vec![
-            BlockKind::Application(Default::default()),
+            BlockKind::Application(ApplicationParams::default()),
             BlockKind::SystemAudio,
-            BlockKind::InputDevice(Default::default()),
-            BlockKind::Volume(Default::default()),
+            BlockKind::InputDevice(InputDeviceParams::default()),
+            BlockKind::Volume(VolumeParams::default()),
             BlockKind::Meter,
-            BlockKind::Limiter(Default::default()),
-            BlockKind::Compressor(Default::default()),
-            BlockKind::Eq5(Default::default()),
-            BlockKind::SpeechDenoise(Default::default()),
-            BlockKind::OutputDevice(Default::default()),
-            BlockKind::Recorder(Default::default()),
+            BlockKind::Limiter(LimiterParams::default()),
+            BlockKind::Compressor(CompressorParams::default()),
+            BlockKind::Eq5(Eq5Params::default()),
+            BlockKind::SpeechDenoise(DenoiseParams::default()),
+            BlockKind::OutputDevice(OutputDeviceParams::default()),
+            BlockKind::Recorder(RecorderParams::default()),
         ]
     }
 }
@@ -281,6 +281,7 @@ impl Session {
 
     /// Copy of the graph and parameters with fresh ids. Recordings are not
     /// part of a session, so they are never copied.
+    #[must_use]
     pub fn duplicate(&self, name: impl Into<String>) -> Self {
         let mut map = HashMap::new();
         let mut copy = Session::new(name);
@@ -308,7 +309,7 @@ impl Session {
         let value: serde_json::Value = serde_json::from_str(json)?;
         let version = value
             .get("schema_version")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         if version > SCHEMA_VERSION {
             return Err(LoadError::NewerSchema(version));

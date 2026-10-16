@@ -63,9 +63,9 @@ pub fn recover_file(path: &Path) -> io::Result<Option<Recovered>> {
 fn repair_wav(path: &Path, channels: u16, bits: u16) -> io::Result<u64> {
     let mut f = OpenOptions::new().read(true).write(true).open(path)?;
     let len = f.metadata()?.len();
-    let block = channels as u64 * if bits == 16 { 2 } else { 3 };
+    let block = u64::from(channels) * if bits == 16 { 2 } else { 3 };
     let data = (len.saturating_sub(44) / block) * block;
-    let data32 = data.min(u32::MAX as u64 - 36) as u32;
+    let data32 = data.min(u64::from(u32::MAX) - 36) as u32;
     f.set_len(44 + data)?;
     f.seek(SeekFrom::Start(4))?;
     f.write_all(&(36 + data32).to_le_bytes())?;
@@ -102,7 +102,7 @@ fn repair_ogg(path: &Path) -> io::Result<Option<u64>> {
         if first {
             let payload = &bytes[pos + 27 + nseg..end];
             if payload.len() >= 12 && &payload[..8] == b"OpusHead" {
-                pre_skip = u16::from_le_bytes([payload[10], payload[11]]) as u64;
+                pre_skip = u64::from(u16::from_le_bytes([payload[10], payload[11]]));
             }
             first = false;
         }

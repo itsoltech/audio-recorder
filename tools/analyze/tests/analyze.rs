@@ -12,7 +12,7 @@ fn sine(len: usize, freq: f32, amp: f32) -> Vec<f32> {
 #[test]
 fn clean_sine_has_no_discontinuities() {
     let s = sine(SR as usize * 2, 1000.0, 0.25);
-    assert!(continuity(&s, SR, 1000.0).discontinuities.is_empty());
+    assert_eq!(continuity(&s, SR, 1000.0).discontinuities, [] as [usize; 0]);
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn continuity_detects_dropout_to_silence() {
     for x in &mut s[20_000..20_240] {
         *x = 0.0;
     }
-    assert!(!continuity(&s, SR, 1000.0).discontinuities.is_empty());
+    assert_ne!(continuity(&s, SR, 1000.0).discontinuities, [] as [usize; 0]);
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn smooth_level_change_is_not_a_discontinuity() {
         let t = ((i - 10_000) as f32 / 960.0).min(1.0);
         *x *= 1.0 - 0.75 * t;
     }
-    assert!(continuity(&s, SR, 1000.0).discontinuities.is_empty());
+    assert_eq!(continuity(&s, SR, 1000.0).discontinuities, [] as [usize; 0]);
 }
 
 fn clicks(len: usize, at: &[usize]) -> Vec<f32> {

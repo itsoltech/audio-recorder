@@ -42,7 +42,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"))
-            && let Some((_, bytes)) = ICONS.iter().filter(|(n, _)| *n == name).next()
+            && let Some((_, bytes)) = ICONS.iter().find(|(n, _)| *n == name)
         {
             return Ok(Some(Cow::Borrowed(bytes)));
         }

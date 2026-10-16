@@ -13,7 +13,7 @@ pub struct WavEncoder {
 
 fn header(channels: u16, bits: u16, data_bytes: u32) -> Vec<u8> {
     let rate = 48_000u32;
-    let block = channels as u32 * bits as u32 / 8;
+    let block = u32::from(channels) * u32::from(bits) / 8;
     let mut h = Vec::with_capacity(44);
     h.extend_from_slice(b"RIFF");
     h.extend_from_slice(&(36u32.saturating_add(data_bytes)).to_le_bytes());
@@ -45,7 +45,7 @@ impl WavEncoder {
 
     fn sizes(&self) -> u32 {
         // WAV sizes are 32-bit; recordings beyond 4 GB keep the maximum.
-        self.data_bytes.min(u32::MAX as u64 - 36) as u32
+        self.data_bytes.min(u64::from(u32::MAX) - 36) as u32
     }
 }
 

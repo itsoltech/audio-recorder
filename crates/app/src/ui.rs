@@ -9,14 +9,17 @@ use gpui_kit::*;
 use crate::state::AppState;
 use crate::theme::Console;
 
+#[expect(clippy::unreadable_literal, reason = "an RGB hex code")]
 pub fn ok_color() -> Hsla {
     rgb(0x3cc477).into()
 }
 
+#[expect(clippy::unreadable_literal, reason = "an RGB hex code")]
 pub fn warn_color() -> Hsla {
     rgb(0xf0a020).into()
 }
 
+#[expect(clippy::unreadable_literal, reason = "an RGB hex code")]
 pub fn error_color() -> Hsla {
     rgb(0xef4b4b).into()
 }
@@ -44,9 +47,7 @@ pub fn default_label(block: &Block) -> String {
     match &block.kind {
         BlockKind::Application(p) => p
             .app
-            .as_ref()
-            .map(|a| a.display_name.clone())
-            .unwrap_or_else(|| "App".into()),
+            .as_ref().map_or_else(|| "App".into(), |a| a.display_name.clone()),
         BlockKind::SystemAudio => "System".into(),
         BlockKind::InputDevice(_) => "Input".into(),
         BlockKind::OutputDevice(_) => "Monitor".into(),

@@ -16,3 +16,6 @@ tracing.workspace = true
 thiserror.workspace = true
 directories.workspace = true
 trash.workspace = true
+
+[lints]
+workspace = true

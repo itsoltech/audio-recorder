@@ -258,6 +258,7 @@ impl GraphEditor {
 
     /// Where a module is drawn: on its way while Arrange moves it, else at
     /// its position. A module moved since then is drawn where it is.
+    #[expect(clippy::float_cmp, reason = "detects a module moved since Arrange stored its exact target")]
     fn shown(&self, block: &Block) -> [f32; 2] {
         if let Some(m) = &self.moving
             && m.tween.is_running()
@@ -307,16 +308,13 @@ impl GraphEditor {
         let wire = st
             .session(self.session)
             .and_then(|s| self.wire_at(s, ev.position, st.settings.wire_style));
-        match wire {
-            Some((a, b)) => self.select(Selection::Wire(a, b), cx),
-            None => {
-                self.select(Selection::None, cx);
-                self.gliding = None;
-                self.drag = Drag::Pan {
-                    start: ev.position,
-                    pan: self.pan,
-                };
-            }
+        if let Some((a, b)) = wire { self.select(Selection::Wire(a, b), cx) } else {
+            self.select(Selection::None, cx);
+            self.gliding = None;
+            self.drag = Drag::Pan {
+                start: ev.position,
+                pan: self.pan,
+            };
         }
     }
 
@@ -388,7 +386,7 @@ impl GraphEditor {
                         if let Some(b) = sess.block_mut(block) {
                             b.position = pos;
                         }
-                    })
+                    });
                 });
             }
         }
@@ -413,7 +411,7 @@ impl GraphEditor {
                 let result = state.update(cx, |s, cx| s.edit_graph(session, cx, |g| g.connect(from, to)));
                 if let Err(e) = result {
                     window.push_notification(
-                        (gpui_kit::component::notification::NotificationType::Warning, e.to_string()),
+                        (component::notification::NotificationType::Warning, e.to_string()),
                         cx,
                     );
                 }
@@ -444,7 +442,7 @@ impl GraphEditor {
         match result {
             Ok(()) => self.select(Selection::None, cx),
             Err(e) => window.push_notification(
-                (gpui_kit::component::notification::NotificationType::Warning, e.to_string()),
+                (component::notification::NotificationType::Warning, e.to_string()),
                 cx,
             ),
         }
@@ -462,19 +460,16 @@ impl GraphEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut pos = match at {
-            Some(p) => {
-                let g = self.to_graph(p);
-                [f32::from(g.x) - BLOCK_W / 2.0, f32::from(g.y) - BLOCK_H / 2.0]
-            }
-            None => {
-                let k = (self.added % 6) as f32 * 24.0;
-                self.added += 1;
-                [
-                    f32::from(self.size.width / 2.0 - self.pan.x) - BLOCK_W / 2.0 + k,
-                    f32::from(self.size.height / 2.0 - self.pan.y) - BLOCK_H / 2.0 + k,
-                ]
-            }
+        let mut pos = if let Some(p) = at {
+            let g = self.to_graph(p);
+            [f32::from(g.x) - BLOCK_W / 2.0, f32::from(g.y) - BLOCK_H / 2.0]
+        } else {
+            let k = (self.added % 6) as f32 * 24.0;
+            self.added += 1;
+            [
+                f32::from(self.size.width / 2.0 - self.pan.x) - BLOCK_W / 2.0 + k,
+                f32::from(self.size.height / 2.0 - self.pan.y) - BLOCK_H / 2.0 + k,
+            ]
         };
         if AppState::global(cx).read(cx).settings.snap_to_grid {
             pos = pos.map(snap);
@@ -495,7 +490,7 @@ impl GraphEditor {
                 }
             }
             Err(e) => window.push_notification(
-                (gpui_kit::component::notification::NotificationType::Warning, e.to_string()),
+                (component::notification::NotificationType::Warning, e.to_string()),
                 cx,
             ),
         }
@@ -527,12 +522,12 @@ impl GraphEditor {
                         b.position = pos;
                     }
                 }
-            })
+            });
         });
     }
 
     /// Snap, Arrange and the wire style, in the bottom left corner.
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let (snapping, style) = {
@@ -625,7 +620,7 @@ impl GraphEditor {
             _ if !running => warn.as_ref().map(|_| c.led_amber),
             Some(BlockState::Running) if bypassed => None,
             Some(BlockState::Running) => Some(c.led_green),
-            Some(BlockState::Waiting) | Some(BlockState::Warning) => Some(c.led_amber),
+            Some(BlockState::Waiting | BlockState::Warning) => Some(c.led_amber),
             Some(BlockState::Error) => Some(c.led_red),
             _ => None,
         };
@@ -650,8 +645,8 @@ impl GraphEditor {
             .map(|l| (meter_pos(l.peak[0].max(l.peak[1])), l.clipping()));
         let expanded = block.expanded && graphs::has_graph(&block.kind);
         // Room left for the label next to the header buttons and the LED.
-        let buttons = bypassable as u8 + graphs::has_graph(&block.kind) as u8;
-        let tape_w = BLOCK_W - 16.0 - 13.0 - 24.0 * buttons as f32;
+        let buttons = u8::from(bypassable) + u8::from(graphs::has_graph(&block.kind));
+        let tape_w = BLOCK_W - 16.0 - 13.0 - 24.0 * f32::from(buttons);
         let preview = expanded
             .then(|| graphs::preview(&block.kind, live.as_ref().filter(|_| running)))
             .flatten();
@@ -669,7 +664,7 @@ impl GraphEditor {
                             if let Some(b) = sess.block_mut(id) {
                                 b.expanded = !b.expanded;
                             }
-                        })
+                        });
                     });
                 })
                 .tooltip(move |window, cx| {
@@ -790,7 +785,7 @@ impl GraphEditor {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, ev, window, cx| {
-                                this.on_port_down(id, ev, window, cx)
+                                this.on_port_down(id, ev, window, cx);
                             }),
                         ),
                 )
@@ -852,7 +847,7 @@ impl Render for GraphEditor {
                 .map(|b| Wire::new(style, self.output_port(b), *cursor)),
             _ => None,
         };
-        let toolbar = self.render_toolbar(cx).into_any_element();
+        let toolbar = Self::render_toolbar(cx).into_any_element();
         let c = theme::console(cx);
         let wire_color = c.wire;
         let hot_color = c.led_amber;
@@ -907,7 +902,7 @@ impl Render for GraphEditor {
                             }
                         });
                     },
-                    move |bounds, _, window, _| {
+                    move |bounds, (), window, _| {
                         paint_grid(bounds, pan, grid_color, window);
                         for (wire, selected, heat) in &wires {
                             if *heat > 0.01 {

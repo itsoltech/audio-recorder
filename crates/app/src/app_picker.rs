@@ -191,7 +191,7 @@ impl RenderOnce for AppPicker {
                                             app: Some(app),
                                         }),
                                         cx,
-                                    )
+                                    );
                                 });
                             })
                             .h(px(ROW))

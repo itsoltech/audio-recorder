@@ -35,9 +35,9 @@ pub fn transport_pill(id: impl Into<ElementId>, fill: f32, c: &Console, fg: Hsla
         .bg(record.opacity(fill))
         .text_color(if fill > 0.5 { white() } else { fg })
         .map(|d| {
-            if fill == 0.0 {
+            if fill <= 0.0 {
                 d.hover(move |d| d.bg(record.opacity(0.12)))
-            } else if fill == 1.0 {
+            } else if fill >= 1.0 {
                 d.hover(|d| d.opacity(0.9))
             } else {
                 d

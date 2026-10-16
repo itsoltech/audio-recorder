@@ -10,7 +10,7 @@ pub struct Volume {
 
 impl Volume {
     pub fn new(p: &VolumeParams) -> Self {
-        let target = Self::target(p);
+        let target = Self::target(*p);
         Self {
             gain: target,
             target,
@@ -18,7 +18,7 @@ impl Volume {
         }
     }
 
-    fn target(p: &VolumeParams) -> f32 {
+    fn target(p: VolumeParams) -> f32 {
         if p.muted {
             0.0
         } else {
@@ -29,7 +29,7 @@ impl Volume {
 
 impl Processor for Volume {
     fn set_params(&mut self, values: &[f32]) {
-        self.target = Self::target(&VolumeParams::decode(values));
+        self.target = Self::target(VolumeParams::decode(values));
     }
 
     fn process(&mut self, buf: &mut AudioBuf) {

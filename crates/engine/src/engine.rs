@@ -51,7 +51,8 @@ impl RecorderFeed {
 pub enum BlockRuntime {
     Source(SourceReader),
     Processor {
-        bypass: Bypass,
+        /// Boxed: its buffers would make every other variant as large.
+        bypass: Box<Bypass>,
         params: Arc<ParamBank>,
         version: u32,
     },
@@ -76,7 +77,7 @@ impl BlockRuntime {
         };
         params.set_enabled(enabled);
         Some(BlockRuntime::Processor {
-            bypass: Bypass::new(p, enabled),
+            bypass: Box::new(Bypass::new(p, enabled)),
             version: params.version(),
             params,
         })
@@ -225,15 +226,15 @@ impl Engine {
 
     fn run(&mut self, stop: &AtomicBool) {
         let start = Instant::now();
-        let quantum = Duration::from_secs_f64(QUANTUM as f64 / SAMPLE_RATE as f64);
+        let quantum = Duration::from_secs_f64(QUANTUM as f64 / f64::from(SAMPLE_RATE));
         let mut done: u64 = 0;
         while !stop.load(Ordering::Relaxed) {
             let elapsed = start.elapsed();
-            let due = (elapsed.as_secs_f64() * SAMPLE_RATE as f64) as u64 / QUANTUM as u64;
-            if due > done + (SAMPLE_RATE as u64 * 2 / QUANTUM as u64) {
+            let due = (elapsed.as_secs_f64() * f64::from(SAMPLE_RATE)) as u64 / QUANTUM as u64;
+            if due > done + (u64::from(SAMPLE_RATE) * 2 / QUANTUM as u64) {
                 // More than 2 s behind (system sleep or a stall): skip ahead
                 // instead of bursting minutes of audio.
-                tracing::warn!("session thread {} s behind; skipping", (due - done) * QUANTUM as u64 / SAMPLE_RATE as u64);
+                tracing::warn!("session thread {} s behind; skipping", (due - done) * QUANTUM as u64 / u64::from(SAMPLE_RATE));
                 self.session.late_wakeups.fetch_add(1, Ordering::Relaxed);
                 done = due;
             }
@@ -243,9 +244,7 @@ impl Engine {
             }
             let next = quantum * (done as u32 + 1);
             let now = start.elapsed();
-            if next > now {
-                spin_sleep(next - now);
-            }
+            spin_sleep(next.saturating_sub(now));
         }
     }
 }
@@ -254,7 +253,7 @@ fn spin_sleep(d: Duration) {
     // Sleep most of the interval, leaving a small margin for scheduler
     // latency; precision of a few hundred microseconds is enough here.
     if d > Duration::from_micros(500) {
-        std::thread::sleep(d - Duration::from_micros(300));
+        std::thread::sleep(d.saturating_sub(Duration::from_micros(300)));
     }
 }
 

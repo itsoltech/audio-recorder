@@ -43,6 +43,7 @@ impl Bypass {
         self.inner.dynamics().filter(|_| self.enabled)
     }
 
+    #[expect(clippy::float_cmp, reason = "a finished fade leaves the mix at exactly 0 or 1")]
     pub fn process(&mut self, buf: &mut AudioBuf) {
         // Delayed dry copy.
         for i in 0..QUANTUM {

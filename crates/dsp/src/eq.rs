@@ -87,6 +87,8 @@ fn identity() -> Coefficients<f32> {
     }
 }
 
+/// Moves `cur` towards `target` by at most `step`; true if it changed.
+#[expect(clippy::float_cmp, reason = "any difference from the target counts as a change")]
 fn approach(cur: &mut f32, target: f32, step: f32) -> bool {
     if (*cur - target).abs() <= step {
         let changed = *cur != target;

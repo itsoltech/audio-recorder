@@ -1,5 +1,6 @@
 use ar_graph::{
-    BlockKind, BlockRole, GraphError, LoadError, SCHEMA_VERSION, Session, VolumeParams,
+    ApplicationParams, BlockKind, BlockRole, Eq5Params, GraphError, LoadError, RecorderParams, SCHEMA_VERSION,
+    Session, VolumeParams,
 };
 use proptest::prelude::*;
 
@@ -17,7 +18,7 @@ fn roles_follow_block_kind() {
     assert_eq!(BlockKind::SystemAudio.role(), BlockRole::Source);
     assert_eq!(BlockKind::Meter.role(), BlockRole::Processor);
     assert_eq!(
-        BlockKind::Recorder(Default::default()).role(),
+        BlockKind::Recorder(RecorderParams::default()).role(),
         BlockRole::Sink
     );
 }
@@ -27,7 +28,7 @@ fn connects_source_to_processor_to_sink() {
     let (mut s, ids) = session_with(&[
         BlockKind::SystemAudio,
         BlockKind::Volume(VolumeParams::default()),
-        BlockKind::Recorder(Default::default()),
+        BlockKind::Recorder(RecorderParams::default()),
     ]);
     s.connect(ids[0], ids[1]).unwrap();
     s.connect(ids[1], ids[2]).unwrap();
@@ -57,7 +58,7 @@ fn rejects_connection_into_source() {
 #[test]
 fn rejects_connection_from_sink() {
     let (mut s, ids) = session_with(&[
-        BlockKind::Recorder(Default::default()),
+        BlockKind::Recorder(RecorderParams::default()),
         BlockKind::Meter,
     ]);
     assert_eq!(s.connect(ids[0], ids[1]), Err(GraphError::FromSink));
@@ -83,14 +84,14 @@ fn removing_block_removes_its_connections() {
     let (mut s, ids) = session_with(&[BlockKind::SystemAudio, BlockKind::Meter]);
     s.connect(ids[0], ids[1]).unwrap();
     s.remove_block(ids[1]);
-    assert!(s.connections.is_empty());
+    assert_eq!(s.connections, [] as [ar_graph::Connection; 0]);
     assert_eq!(s.blocks.len(), 1);
 }
 
 #[test]
 fn topo_order_puts_inputs_first() {
     let (mut s, ids) = session_with(&[
-        BlockKind::Recorder(Default::default()),
+        BlockKind::Recorder(RecorderParams::default()),
         BlockKind::Meter,
         BlockKind::SystemAudio,
     ]);
@@ -105,9 +106,9 @@ fn topo_order_puts_inputs_first() {
 #[test]
 fn roundtrip_schema_v1() {
     let (mut s, ids) = session_with(&[
-        BlockKind::Application(Default::default()),
-        BlockKind::Eq5(Default::default()),
-        BlockKind::Recorder(Default::default()),
+        BlockKind::Application(ApplicationParams::default()),
+        BlockKind::Eq5(Eq5Params::default()),
+        BlockKind::Recorder(RecorderParams::default()),
     ]);
     s.connect(ids[0], ids[1]).unwrap();
     s.connect(ids[1], ids[2]).unwrap();

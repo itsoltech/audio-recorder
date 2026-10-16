@@ -55,6 +55,49 @@ audio_thread_priority = "0.38.0"
 proptest = "1.12.0"
 gpui-kit = "0.7.3"
 
+# Lint policy for every crate in the workspace. The lints below are set
+# to warn and `warnings = "deny"` turns every warning into an error, in
+# local builds as in CI. Automatic fixes need the errors turned back into
+# warnings for the whole workspace:
+#   cargo clippy --fix --allow-dirty --workspace --all-targets -- --cap-lints warn
+[workspace.lints.rust]
+warnings = { level = "deny", priority = -1 }
+trivial_numeric_casts = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Audio and layout code converts between sample counts, indices, pixels
+# and floats on purpose; the ranges are checked where it matters.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# The crates are internal and unpublished; their docs describe behavior
+# rather than every error and panic path.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Would mark most functions of the app without catching mistakes.
+must_use_candidate = "allow"
+# GPUI views are declarative element trees built in one function.
+too_many_lines = "allow"
+# GPUI and gpui-kit are meant to be glob-imported.
+wildcard_imports = "allow"
+# Restriction lints that catch real problems.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+lossy_float_literal = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
 gpui-component = { opt-level = 3 }

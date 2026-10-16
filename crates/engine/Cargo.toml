@@ -14,3 +14,6 @@ crossbeam-channel.workspace = true
 tracing.workspace = true
 audio_thread_priority.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

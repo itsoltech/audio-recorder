@@ -124,6 +124,6 @@ pub struct SessionTelemetry {
 
 impl SessionTelemetry {
     pub fn seconds(&self) -> f64 {
-        self.frames.load(Ordering::Relaxed) as f64 / ar_dsp::SAMPLE_RATE as f64
+        self.frames.load(Ordering::Relaxed) as f64 / f64::from(ar_dsp::SAMPLE_RATE)
     }
 }

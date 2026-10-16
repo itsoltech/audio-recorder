@@ -33,6 +33,7 @@ pub fn render_name(template: &str, session: &str, at: OffsetDateTime) -> String 
 }
 
 /// First free path among `name.ext`, `name (2).ext`, `name (3).ext`, …
+#[expect(clippy::maybe_infinite_iter, reason = "a folder holds finitely many files, so a free name turns up")]
 pub fn unique_path(folder: &Path, name: &str, ext: &str) -> PathBuf {
     let candidate = folder.join(format!("{name}.{ext}"));
     if !candidate.exists() {

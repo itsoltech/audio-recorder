@@ -39,7 +39,7 @@ impl SymphoniaDecoder {
         use symphonia::core::meta::MetadataOptions;
 
         let file = File::open(path).map_err(|e| e.to_string())?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mss = MediaSourceStream::new(Box::new(file), symphonia::core::io::MediaSourceStreamOptions::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -62,7 +62,7 @@ impl SymphoniaDecoder {
             .ok_or("no audio parameters")?
             .clone();
         let track_id = track.id;
-        let channels = params.channels.as_ref().map_or(2, |c| c.count());
+        let channels = params.channels.as_ref().map_or(2, symphonia::core::audio::Channels::count);
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|e| e.to_string())?;
@@ -79,9 +79,8 @@ impl SymphoniaDecoder {
 impl Decoder for SymphoniaDecoder {
     fn next(&mut self, out: &mut Vec<f32>) -> bool {
         loop {
-            let packet = match self.format.next_packet() {
-                Ok(Some(p)) => p,
-                _ => return false,
+            let Ok(Some(packet)) = self.format.next_packet() else {
+                return false;
             };
             if packet.track_id != self.track {
                 continue;
@@ -176,9 +175,8 @@ impl OpusDecoder {
 impl Decoder for OpusDecoder {
     fn next(&mut self, out: &mut Vec<f32>) -> bool {
         loop {
-            let packet = match self.reader.read_packet() {
-                Ok(Some(p)) => p,
-                _ => return false,
+            let Ok(Some(packet)) = self.reader.read_packet() else {
+                return false;
             };
             if self.headers_left > 0 {
                 self.headers_left -= 1;
@@ -202,22 +200,17 @@ impl Decoder for OpusDecoder {
         };
         let target = frame + fresh.skip as u64;
         let mut reached = 0u64;
-        loop {
-            match fresh.reader.read_packet() {
-                Ok(Some(p)) => {
-                    if fresh.headers_left > 0 {
-                        fresh.headers_left -= 1;
-                        continue;
-                    }
-                    if p.absgp_page() >= target {
-                        // Decode from this page's packets onwards.
-                        let _ = fresh.decoder.decode_float(&p.data, &mut fresh.pcm, false);
-                        reached = frame;
-                        fresh.skip = 0;
-                        break;
-                    }
-                }
-                _ => break,
+        while let Ok(Some(p)) = fresh.reader.read_packet() {
+            if fresh.headers_left > 0 {
+                fresh.headers_left -= 1;
+                continue;
+            }
+            if p.absgp_page() >= target {
+                // Decode from this page's packets onwards.
+                let _ = fresh.decoder.decode_float(&p.data, &mut fresh.pcm, false);
+                reached = frame;
+                fresh.skip = 0;
+                break;
             }
         }
         *self = fresh;
@@ -395,7 +388,7 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
                         (0.0, 0.0)
                     };
                     if channels == 1 {
-                        frame[0] = 0.5 * (l + r);
+                        frame[0] = f32::midpoint(l, r);
                     } else {
                         frame[0] = l;
                         frame[1] = r;
@@ -411,11 +404,11 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
         .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
 
-    let mut resampler = StreamResampler::new(rate as f64 / RATE as f64, 1.0);
-    let mut decoded = Vec::with_capacity(16384);
+    let mut resampler = StreamResampler::new(f64::from(rate) / RATE as f64, 1.0);
+    let mut pcm = Vec::with_capacity(16384);
     let mut written_device_frames: u64 = 0;
     let mut base: u64 = 0;
-    let ratio = rate as f64 / RATE as f64;
+    let ratio = f64::from(rate) / RATE as f64;
     let mut ended = false;
     loop {
         if shared.stop.load(Ordering::Relaxed) {
@@ -452,12 +445,12 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
-        decoded.clear();
-        if !decoder.next(&mut decoded) {
+        pcm.clear();
+        if !decoder.next(&mut pcm) {
             ended = true;
             continue;
         }
-        resampler.process(&decoded, |out| {
+        resampler.process(&pcm, |out| {
             for s in out {
                 if producer.push(*s).is_err() {
                     break;

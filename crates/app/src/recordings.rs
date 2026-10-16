@@ -74,13 +74,13 @@ impl RecordingsPanel {
         p
     }
 
-    fn open_menu(&mut self, entry: RecordingEntry, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let (m, sub) = menu::open(|cx| take_menu(&entry, cx), window, cx, |this, _| this.menu = None);
+    fn open_menu(&mut self, entry: &RecordingEntry, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (m, sub) = menu::open(|cx| take_menu(entry, cx), window, cx, |this, _| this.menu = None);
         self.menu = Some((m, at, sub));
         cx.notify();
     }
 
-    fn render_row(&mut self, entry: RecordingEntry, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&mut self, entry: &RecordingEntry, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let state = AppState::global(cx);
         let id = entry.id;
@@ -96,7 +96,7 @@ impl RecordingsPanel {
             _ => None,
         };
         let wave_color = theme.foreground.opacity(0.7);
-        let played_color = crate::theme::console(cx).led_amber;
+        let played_color = theme::console(cx).led_amber;
         let path = entry.path.clone();
         let path_seek = entry.path.clone();
         let status: Option<(&str, Hsla)> = if missing {
@@ -156,7 +156,7 @@ impl RecordingsPanel {
                             .on_seek(move |frac, window, cx| {
                                 let Some(d) = duration else { return };
                                 let res = AppState::global(cx).update(cx, |s, cx| {
-                                    let r = s.player.seek(id, &path_seek, frac as f64 * d);
+                                    let r = s.player.seek(id, &path_seek, f64::from(frac) * d);
                                     cx.notify();
                                     r
                                 });
@@ -167,7 +167,7 @@ impl RecordingsPanel {
                             .flex_1()
                             .h(px(28.)),
                     )
-                    .child(Hint::new(duration.map(format_clock).unwrap_or_else(|| "—".into()))),
+                    .child(Hint::new(duration.map_or_else(|| "—".into(), format_clock))),
             )
             .child(
                 h_flex()
@@ -187,7 +187,7 @@ impl RecordingsPanel {
                     )
                     .child(
                         Button::new(("rename", id.as_u128() as u64))
-                            .icon(gpui_kit::assets::IconName::Pencil)
+                            .icon(assets::IconName::Pencil)
                             .xsmall()
                             .ghost()
                             .tooltip("Rename")
@@ -206,7 +206,7 @@ impl RecordingsPanel {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.open_menu(entry_menu.clone(), ev.position, window, cx)
+                    this.open_menu(&entry_menu, ev.position, window, cx);
                 }),
             )
             .into_any_element()
@@ -260,8 +260,8 @@ pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
     let missing = entry.is_missing();
     let playing = AppState::global(cx).read(cx).player.is_playing(id);
     let mut detail = vec![
-        entry.duration_ms.map(|d| format_clock(d as f64 / 1000.0)).unwrap_or_else(|| "—".into()),
-        entry.format.label().to_string(),
+        entry.duration_ms.map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0)),
+        entry.format.label().clone(),
     ];
     if missing {
         detail.push("Missing".into());
@@ -286,8 +286,8 @@ pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
                 .disabled(missing),
         )
         .entry(
-            MenuEntry::new("Rename…", gpui_kit::assets::IconName::Pencil, move |window, cx| {
-                rename_take(&to_rename, window, cx)
+            MenuEntry::new("Rename…", assets::IconName::Pencil, move |window, cx| {
+                rename_take(&to_rename, window, cx);
             })
             .key("r", "R")
             .disabled(missing),
@@ -295,7 +295,7 @@ pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
         .separator()
         .entry(
             MenuEntry::new("Move to Trash…", IconName::Delete, move |window, cx| {
-                delete_take(&to_delete, window, cx)
+                delete_take(&to_delete, window, cx);
             })
             .key("backspace", "⌫")
             .danger(),
@@ -325,9 +325,7 @@ pub fn take_chip(
     let playing = AppState::global(cx).read(cx).player.is_playing(id);
     let path = entry.path.clone();
     let length = entry
-        .duration_ms
-        .map(|d| format_clock(d as f64 / 1000.0))
-        .unwrap_or_else(|| "—".into());
+        .duration_ms.map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0));
     let c = theme::console(cx);
     h_flex()
         .id(("chip", id.as_u128() as u64))
@@ -368,7 +366,7 @@ impl Render for RecordingsPanel {
                 .child(EmptyDescription::new().child("No takes yet"))
                 .into_any_element();
         }
-        let rows: Vec<AnyElement> = entries.into_iter().map(|e| self.render_row(e, cx)).collect();
+        let rows: Vec<AnyElement> = entries.iter().map(|e| self.render_row(e, cx)).collect();
         v_flex()
             .id("recordings")
             .size_full()

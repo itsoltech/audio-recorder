@@ -19,9 +19,7 @@ pub struct DeviceInfo {
 fn describe(dev: &cpal::Device, input: bool, default_id: Option<&str>) -> Option<DeviceInfo> {
     let id = dev.id().ok()?.to_string();
     let name = dev
-        .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_else(|_| id.clone());
+        .description().map_or_else(|_| id.clone(), |d| d.name().to_string());
     let config = if input {
         dev.default_input_config().ok()?
     } else {
@@ -121,7 +119,7 @@ impl Drop for DeviceStream {
     }
 }
 
-fn map_build_error(e: cpal::Error) -> CaptureError {
+fn map_build_error(e: &cpal::Error) -> CaptureError {
     let text = e.to_string();
     if text.to_lowercase().contains("denied") || text.contains("0x80070005") {
         CaptureError::MicrophoneDenied
@@ -168,7 +166,7 @@ pub fn open_input(
                 move |data: &[i16], _: &_| {
                     for part in data.chunks(conv.len()) {
                         for (o, s) in conv.iter_mut().zip(part) {
-                            *o = *s as f32 / 32768.0;
+                            *o = f32::from(*s) / 32768.0;
                         }
                         writer.write(&conv[..part.len()], ch);
                     }
@@ -184,7 +182,7 @@ pub fn open_input(
                 move |data: &[i32], _: &_| {
                     for part in data.chunks(conv.len()) {
                         for (o, s) in conv.iter_mut().zip(part) {
-                            *o = *s as f32 / 2_147_483_648.0;
+                            *o = *s as f32 / 2_147_483_600.0;
                         }
                         writer.write(&conv[..part.len()], ch);
                     }
@@ -199,7 +197,7 @@ pub fn open_input(
             )));
         }
     }
-    .map_err(map_build_error)?;
+    .map_err(|e| map_build_error(&e))?;
     stream
         .play()
         .map_err(|e| CaptureError::Other(e.to_string()))?;

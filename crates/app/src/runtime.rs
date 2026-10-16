@@ -60,7 +60,7 @@ pub struct StartOptions {
 }
 
 impl SessionRuntime {
-    pub fn start(session: &Session, opts: &StartOptions) -> Result<Self, String> {
+    pub fn start(session: &Session, opts: &StartOptions) -> Self {
         let mut blocks = HashMap::new();
         let mut runtimes = HashMap::new();
         let mut telemetry_map = HashMap::new();
@@ -188,14 +188,14 @@ impl SessionRuntime {
                 Err(e) => tracing::error!("output thread: {e}"),
             }
         }
-        Ok(Self {
+        Self {
             telemetry: session_telemetry,
             blocks,
             engine: Some(engine),
             workers,
             stop,
             recorders,
-        })
+        }
     }
 
     pub fn set_params(&self, block: BlockId, kind: &BlockKind) {

@@ -617,7 +617,7 @@ impl Render for SessionWindow {
 
 pub fn open_session_window(session: SessionId, cx: &mut App) {
     let state = AppState::global(cx);
-    if let Some(handle) = state.read(cx).windows.get(&session).cloned()
+    if let Some(handle) = state.read(cx).windows.get(&session).copied()
         && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
     {
         return;
@@ -643,7 +643,7 @@ pub fn open_session_window(session: SessionId, cx: &mut App) {
         window_min_size: Some(size(px(960.), px(600.))),
         ..base
     };
-    let result = gpui_kit::open_window(options, cx, |window, cx| {
+    let result = open_window(options, cx, |window, cx| {
         let st = AppState::global(cx);
         window.on_window_should_close(cx, move |_, cx| {
             st.update(cx, |s, _| {

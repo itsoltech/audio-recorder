@@ -89,7 +89,7 @@ impl DriftControl {
     /// Returns the relative ratio; `> 1` produces more output per input.
     fn update(&mut self, fill: f64, target: f64, invert: bool) -> f64 {
         self.avg += (fill - self.avg) * 0.01;
-        let err = (self.avg - target) / SAMPLE_RATE as f64;
+        let err = (self.avg - target) / f64::from(SAMPLE_RATE);
         self.integral = (self.integral + err * 0.0002).clamp(-0.004, 0.004);
         let corr = (err * 0.05 + self.integral).clamp(-0.0045, 0.0045);
         if invert { 1.0 + corr } else { 1.0 - corr }
@@ -150,7 +150,7 @@ impl SourceShared {
         self.generation.fetch_add(1, Ordering::Relaxed);
         SourceWriter {
             shared: self.clone(),
-            resampler: StreamResampler::new(SAMPLE_RATE as f64 / device_rate as f64, 1.0),
+            resampler: StreamResampler::new(f64::from(SAMPLE_RATE) / f64::from(device_rate), 1.0),
             channels,
             scratch: vec![0.0; 4096 * 2],
         }
@@ -383,7 +383,7 @@ impl SinkShared {
     pub fn reader(self: &Arc<Self>, device_rate: u32) -> SinkReader {
         SinkReader {
             shared: self.clone(),
-            resampler: StreamResampler::new(device_rate as f64 / SAMPLE_RATE as f64, 1.0),
+            resampler: StreamResampler::new(f64::from(device_rate) / f64::from(SAMPLE_RATE), 1.0),
             fifo: Fifo::new(16384),
             chunk: vec![0.0; 128 * 2],
             device_rate,
@@ -453,7 +453,7 @@ impl SinkReader {
             return;
         }
         let frames = out.len() / channels;
-        let burst = (frames as u64 * SAMPLE_RATE as u64 / self.device_rate as u64) as u32;
+        let burst = (frames as u64 * u64::from(SAMPLE_RATE) / u64::from(self.device_rate)) as u32;
         self.shared.max_burst.fetch_max(burst, Ordering::Relaxed);
         let Ok(mut consumer) = self.shared.consumer.try_lock() else {
             out.fill(0.0);
@@ -487,7 +487,7 @@ impl SinkReader {
             };
             let frame = &mut out[f * channels..(f + 1) * channels];
             if channels == 1 {
-                frame[0] = 0.5 * (l + r);
+                frame[0] = f32::midpoint(l, r);
             } else {
                 frame[0] = l;
                 frame[1] = r;

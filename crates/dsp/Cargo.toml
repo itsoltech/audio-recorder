@@ -12,3 +12,6 @@ nnnoiseless.workspace = true
 
 [dev-dependencies]
 ar-analyze.workspace = true
+
+[lints]
+workspace = true

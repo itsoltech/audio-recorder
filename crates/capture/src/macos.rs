@@ -1,10 +1,11 @@
 //! macOS capture through Core Audio process taps (macOS 14.2+).
 //!
 //! A tap is attached to a private aggregate device whose main sub-device is
-//! the current default output; the aggregate's IOProc receives the tapped
+//! the current default output; the aggregate's `IOProc` receives the tapped
 //! audio as input.
 
 use std::collections::{HashMap, HashSet};
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -73,7 +74,10 @@ fn get_prop_q<T: Copy>(
     let address = addr(selector);
     // SAFETY: only used with plain-old-data property types.
     let mut value: T = unsafe { std::mem::zeroed() };
-    let mut size = std::mem::size_of::<T>() as u32;
+    let mut size = size_of::<T>() as u32;
+    // SAFETY: `address`, `size` and `value` live for the call and `size` is the byte size of
+    // `value`, so Core Audio writes within it; a qualifier, if any, points at `qualifier_size`
+    // bytes the caller keeps alive.
     let status = unsafe {
         AudioObjectGetPropertyData(
             obj,
@@ -90,6 +94,7 @@ fn get_prop_q<T: Copy>(
 fn get_array(obj: AudioObjectID, selector: u32) -> Vec<AudioObjectID> {
     let address = addr(selector);
     let mut size = 0u32;
+    // SAFETY: `address` and `size` live for the call; there is no qualifier.
     let status = unsafe {
         AudioObjectGetPropertyDataSize(
             obj,
@@ -102,8 +107,10 @@ fn get_array(obj: AudioObjectID, selector: u32) -> Vec<AudioObjectID> {
     if status != 0 || size == 0 {
         return Vec::new();
     }
-    let count = size as usize / std::mem::size_of::<AudioObjectID>();
-    let mut out = vec![0 as AudioObjectID; count];
+    let count = size as usize / size_of::<AudioObjectID>();
+    let mut out: Vec<AudioObjectID> = vec![0; count];
+    // SAFETY: `out` holds `size` bytes, so Core Audio writes within it; `address` and `size` live
+    // for the call.
     let status = unsafe {
         AudioObjectGetPropertyData(
             obj,
@@ -117,7 +124,7 @@ fn get_array(obj: AudioObjectID, selector: u32) -> Vec<AudioObjectID> {
     if status != 0 {
         return Vec::new();
     }
-    out.truncate(size as usize / std::mem::size_of::<AudioObjectID>());
+    out.truncate(size as usize / size_of::<AudioObjectID>());
     out
 }
 
@@ -125,6 +132,8 @@ fn get_string(obj: AudioObjectID, selector: u32) -> Option<String> {
     let ptr: usize = get_prop(obj, selector)?;
     let ptr = NonNull::new(ptr as *mut CFString)?;
     // The property returns a +1 reference.
+    // SAFETY: string properties return a +1 reference owned by the caller, which `CFRetained` takes
+    // over.
     let s = unsafe { CFRetained::from_raw(ptr) };
     Some(s.to_string())
 }
@@ -171,14 +180,16 @@ fn audio_processes() -> Vec<AudioProcess> {
 }
 
 fn parent_pid(pid: i32) -> Option<i32> {
+    // SAFETY: `proc_bsdinfo` is a plain C struct, valid when zeroed.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let size = size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: `info` is a writable `proc_bsdinfo` of `size` bytes.
     let n = unsafe {
         libc::proc_pidinfo(
             pid,
             libc::PROC_PIDTBSDINFO,
             0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            (&raw mut info).cast(),
             size,
         )
     };
@@ -187,6 +198,7 @@ fn parent_pid(pid: i32) -> Option<i32> {
 
 fn executable_name(pid: i32) -> Option<String> {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: `buf` is writable for `buf.len()` bytes.
     let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
     if n <= 0 {
         return None;
@@ -307,8 +319,10 @@ fn cached_icon(key: &str, make: impl FnOnce() -> Option<Arc<Vec<u8>>>) -> Option
 /// PNG of `image` drawn at 64×64.
 fn png_from_image(image: &NSImage) -> Option<Arc<Vec<u8>>> {
     let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(64.0, 64.0));
-    let cg = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+    // SAFETY: `rect` lives for the call; no context or hints are passed.
+    let cg = unsafe { image.CGImageForProposedRect_context_hints(&raw mut rect, None, None) }?;
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &cg);
+    // SAFETY: PNG output accepts an empty properties dictionary.
     let data = unsafe {
         rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }?;
@@ -374,7 +388,7 @@ fn installed_app(path: &Path) -> Option<AppInfo> {
     }
     let bundle_id = bundle.bundleIdentifier().map(|s| s.to_string());
     let executable = value("CFBundleExecutable")
-        .and_then(|v| v.downcast_ref::<NSString>().map(|s| s.to_string()));
+        .and_then(|v| v.downcast_ref::<NSString>().map(ToString::to_string));
     let shown = NSFileManager::defaultManager().displayNameAtPath(&path).to_string();
     let display_name = shown.strip_suffix(".app").unwrap_or(&shown).to_string();
     let key = bundle_id.clone().unwrap_or_else(|| display_name.clone());
@@ -481,7 +495,9 @@ pub fn list_apps() -> Vec<AppInfo> {
 // ------------------------------------------------------------------- taps
 
 struct TapState {
-    writer: SourceWriter,
+    /// Only the `IOProc` touches the writer, and Core Audio never runs an
+    /// `IOProc` concurrently with itself.
+    writer: UnsafeCell<SourceWriter>,
     non_interleaved: bool,
     channels: usize,
     frames: AtomicU64,
@@ -491,7 +507,7 @@ struct TapState {
     layout: [std::sync::atomic::AtomicU32; 9],
     peak_bits: std::sync::atomic::AtomicU32,
     /// Set when the stream is dropped; a replacement may already write to
-    /// the same source, so this IOProc must stop writing at once.
+    /// the same source, so this `IOProc` must stop writing at once.
     closed: AtomicBool,
 }
 
@@ -504,15 +520,20 @@ unsafe extern "C-unwind" fn io_proc(
     _output_time: NonNull<AudioTimeStamp>,
     client: *mut c_void,
 ) -> i32 {
-    let state = unsafe { &mut *(client as *mut TapState) };
+    // SAFETY: `client` is the `TapState` registered with this IOProc. It is freed only after the
+    // IOProc is destroyed (`Teardown::run`), and it is only shared: the writer is reached through
+    // its `UnsafeCell`.
+    let state = unsafe { &*client.cast::<TapState>() };
     if state.closed.load(Ordering::Acquire) {
         return 0;
     }
     let list = input.as_ptr();
+    // SAFETY: Core Audio passes a valid buffer list for the duration of the call.
     let n = unsafe { (*list).mNumberBuffers } as usize;
     if n == 0 {
         return 0;
     }
+    // SAFETY: the list holds `mNumberBuffers` buffers, stored inline after its header.
     let buffers: &[AudioBuffer] =
         unsafe { std::slice::from_raw_parts((*list).mBuffers.as_ptr(), n) };
     if state.layout[0].load(Ordering::Relaxed) == 0 {
@@ -526,6 +547,8 @@ unsafe extern "C-unwind" fn io_proc(
         if b.mData.is_null() {
             return &[];
         }
+        // SAFETY: a tap delivers 32-bit float samples; `mData` points at `mDataByteSize` bytes that
+        // stay valid during the call.
         unsafe {
             std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4)
         }
@@ -538,14 +561,16 @@ unsafe extern "C-unwind" fn io_proc(
         let r = as_f32(&buffers[n - 1]);
         frames = l.len().min(r.len());
         nonzero = l.iter().any(|s| *s != 0.0) || r.iter().any(|s| *s != 0.0);
-        state.writer.write_planar(l, r);
+        // SAFETY: see `TapState::writer`.
+        unsafe { &mut *state.writer.get() }.write_planar(l, r);
     } else {
         let b = &buffers[n - 1];
         let ch = (b.mNumberChannels as usize).max(1);
         let data = as_f32(b);
         frames = data.len() / ch;
         nonzero = nonzero || data.iter().any(|s| *s != 0.0);
-        state.writer.write(data, ch.min(state.channels.max(ch)));
+        // SAFETY: see `TapState::writer`.
+        unsafe { &mut *state.writer.get() }.write(data, ch.min(state.channels.max(ch)));
     }
     state.frames.fetch_add(frames as u64, Ordering::Relaxed);
     let peak = buffers
@@ -560,6 +585,7 @@ unsafe extern "C-unwind" fn io_proc(
 }
 
 fn ns_obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
+    // SAFETY: every Objective-C object is an `AnyObject`.
     unsafe { Retained::cast_unchecked(r) }
 }
 
@@ -606,6 +632,9 @@ struct Teardown {
 
 impl Teardown {
     fn run(self) {
+        // SAFETY: the IDs come from the successful calls in `create_in_pool`, and teardown runs
+        // once, when the stream is dropped. `state` is the box leaked there; the IOProc is
+        // destroyed first, so nothing uses it any more.
         unsafe {
             {
                 let _op = op("AudioDeviceStop");
@@ -642,8 +671,8 @@ impl TapStream {
                 let own_obj: Option<AudioObjectID> = get_prop_q(
                     SYSTEM,
                     kAudioHardwarePropertyTranslatePIDToProcessObject,
-                    (&own as *const i32).cast(),
-                    std::mem::size_of::<i32>() as u32,
+                    (&raw const own).cast(),
+                    size_of::<i32>() as u32,
                 );
                 own_obj
                     .filter(|o| *o != 0)
@@ -654,9 +683,11 @@ impl TapStream {
         };
         let list = NSArray::from_retained_slice(&objects);
         let desc = match &target {
+            // SAFETY: `list` is an array of process objects, as the initializer expects.
             Target::App { .. } => unsafe {
                 CATapDescription::initStereoMixdownOfProcesses(CATapDescription::alloc(), &list)
             },
+            // SAFETY: `list` is an array of process objects, as the initializer expects.
             Target::System => unsafe {
                 CATapDescription::initStereoGlobalTapButExcludeProcesses(
                     CATapDescription::alloc(),
@@ -664,6 +695,7 @@ impl TapStream {
                 )
             },
         };
+        // SAFETY: plain setters on a description owned here.
         unsafe {
             desc.setPrivate(true);
             desc.setMuteBehavior(CATapMuteBehavior::Unmuted);
@@ -672,14 +704,17 @@ impl TapStream {
         let mut tap: AudioObjectID = 0;
         let status = {
             let _op = op("AudioHardwareCreateProcessTap");
-            unsafe { AudioHardwareCreateProcessTap(Some(&desc), &mut tap) }
+            // SAFETY: `desc` is a complete tap description and `tap` is writable.
+            unsafe { AudioHardwareCreateProcessTap(Some(&desc), &raw mut tap) }
         };
         if status != 0 || tap == 0 {
             return Err(CaptureError::Other(format!("Could not create audio tap ({status})")));
         }
+        // SAFETY: `UUID` is a getter on a valid description.
         let tap_uid = unsafe { desc.UUID() }.UUIDString().to_string();
         let output_uid = default_output_uid();
 
+        // SAFETY: `UUID` is a getter on a valid description.
         let agg_uid = format!("audio-recorder-{}", unsafe { desc.UUID() }.UUIDString());
         let tap_entry = NSDictionary::from_retained_objects(
             &[&*key(kAudioSubTapUIDKey), &*key(kAudioSubTapDriftCompensationKey)],
@@ -713,13 +748,17 @@ impl TapStream {
         }
         let key_refs: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
         let dict = NSDictionary::from_retained_objects(&key_refs, &values);
-        let cf: &CFDictionary = unsafe { &*(Retained::as_ptr(&dict) as *const CFDictionary) };
+        // SAFETY: `NSDictionary` is toll-free bridged with `CFDictionary`, and `dict` outlives
+        // `cf`.
+        let cf: &CFDictionary = unsafe { &*Retained::as_ptr(&dict).cast::<CFDictionary>() };
         let mut aggregate: AudioObjectID = 0;
         let status = {
             let _op = op("AudioHardwareCreateAggregateDevice");
+            // SAFETY: `cf` describes the aggregate device and `aggregate` is writable.
             unsafe { AudioHardwareCreateAggregateDevice(cf, NonNull::from(&mut aggregate)) }
         };
         if status != 0 {
+            // SAFETY: `tap` was created above and is not used again.
             unsafe { AudioHardwareDestroyProcessTap(tap) };
             return Err(CaptureError::Other(format!(
                 "Could not create aggregate device ({status})"
@@ -750,16 +789,18 @@ impl TapStream {
             48_000
         };
         let state = Box::into_raw(Box::new(TapState {
-            writer: shared.writer(rate, ChannelSel::Stereo { first: 0 }),
+            writer: UnsafeCell::new(shared.writer(rate, ChannelSel::Stereo { first: 0 })),
             non_interleaved: format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0,
             channels: format.mChannelsPerFrame.max(1) as usize,
             frames: AtomicU64::new(0),
             nonzero_frames: AtomicU64::new(0),
             layout: Default::default(),
-            peak_bits: Default::default(),
+            peak_bits: std::sync::atomic::AtomicU32::default(),
             closed: AtomicBool::new(false),
         }));
         let mut proc_id: AudioDeviceIOProcID = None;
+        // SAFETY: `state` stays valid until the IOProc is destroyed, in `Teardown::run` or on the
+        // error paths below; `proc_id` is writable.
         let status = unsafe {
             AudioDeviceCreateIOProcID(
                 aggregate,
@@ -769,6 +810,8 @@ impl TapStream {
             )
         };
         if status != 0 {
+            // SAFETY: no IOProc was created, so nothing else holds `state`; the devices were
+            // created above and are not used again.
             unsafe {
                 AudioHardwareDestroyAggregateDevice(aggregate);
                 AudioHardwareDestroyProcessTap(tap);
@@ -778,9 +821,12 @@ impl TapStream {
         }
         let status = {
             let _op = op("AudioDeviceStart");
+            // SAFETY: `aggregate` and `proc_id` were created above.
             unsafe { AudioDeviceStart(aggregate, proc_id) }
         };
         if status != 0 {
+            // SAFETY: the IOProc never started and is destroyed first, so nothing else holds
+            // `state`; the devices were created above and are not used again.
             unsafe {
                 AudioDeviceDestroyIOProcID(aggregate, proc_id);
                 AudioHardwareDestroyAggregateDevice(aggregate);
@@ -795,6 +841,9 @@ impl TapStream {
             format.mChannelsPerFrame,
             format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         );
+        // The first checks run at once; right after boot there may be no
+        // instant 10 s ago, then they wait like any later check.
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
         Ok(Self {
             tap,
             aggregate,
@@ -805,13 +854,15 @@ impl TapStream {
             alive: AtomicBool::new(true),
             output_uid,
             rate,
-            last_check: Mutex::new((Instant::now() - Duration::from_secs(10), true, false)),
+            last_check: Mutex::new((long_ago, true, false)),
             last_log: Mutex::new((Instant::now(), 0)),
-            last_denied: Mutex::new((Instant::now() - Duration::from_secs(10), false)),
+            last_denied: Mutex::new((long_ago, false)),
         })
     }
 
     fn state(&self) -> &TapState {
+        // SAFETY: `state` is valid from creation until teardown, which runs when the stream is
+        // dropped, and it is only shared (see `TapState::writer`).
         unsafe { &*self.state }
     }
 
@@ -846,7 +897,7 @@ impl TapStream {
 
     /// Re-evaluates process membership at most once per second.
     fn check(&self) -> (bool, bool) {
-        let mut guard = self.last_check.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.last_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0.elapsed() < Duration::from_secs(1) {
             return (guard.1, guard.2);
         }
@@ -904,7 +955,7 @@ impl CaptureStream for TapStream {
         if !silent {
             return false;
         }
-        let mut last = self.last_denied.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = self.last_denied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if last.0.elapsed() >= Duration::from_secs(2) {
             // An app that plays digital silence also delivers only zeros,
             // so trust TCC when it reports the permission as granted.
@@ -984,6 +1035,8 @@ pub fn open_system(shared: &Arc<SourceShared>) -> Result<Box<dyn CaptureStream>>
 pub fn audio_capture_permission() -> MicPermission {
     type Preflight = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
     static PREFLIGHT: OnceLock<Option<Preflight>> = OnceLock::new();
+    // SAFETY: dlopen and dlsym get valid C strings, and the symbol, if present, has the signature
+    // of `TCCAccessPreflight`.
     let f = PREFLIGHT.get_or_init(|| unsafe {
         let lib = libc::dlopen(
             c"/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC".as_ptr(),
@@ -1000,7 +1053,8 @@ pub fn audio_capture_permission() -> MicPermission {
     };
     let service = CFString::from_static_str("kTCCServiceAudioCapture");
     let _op = op("TCCAccessPreflight");
-    let status = unsafe { f((&*service as *const CFString).cast(), std::ptr::null()) };
+    // SAFETY: `service` is a valid CFString for the call, and no options are passed.
+    let status = unsafe { f((&raw const *service).cast(), std::ptr::null()) };
     match status {
         0 => MicPermission::Granted,
         1 => MicPermission::Denied,
@@ -1010,9 +1064,11 @@ pub fn audio_capture_permission() -> MicPermission {
 
 pub fn microphone_permission() -> MicPermission {
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+    // SAFETY: `AVMediaTypeAudio` is an immutable constant of AVFoundation.
     let Some(media) = (unsafe { AVMediaTypeAudio }) else {
         return MicPermission::Granted;
     };
+    // SAFETY: `media` is a valid media type.
     let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(media) };
     match status {
         AVAuthorizationStatus::Authorized => MicPermission::Granted,
@@ -1023,9 +1079,11 @@ pub fn microphone_permission() -> MicPermission {
 
 pub fn request_microphone() {
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
+    // SAFETY: `AVMediaTypeAudio` is an immutable constant of AVFoundation.
     let Some(media) = (unsafe { AVMediaTypeAudio }) else {
         return;
     };
     let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
+    // SAFETY: `media` is a valid media type; AVFoundation copies the block.
     unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &block) };
 }

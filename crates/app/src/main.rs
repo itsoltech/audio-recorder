@@ -65,7 +65,7 @@ pub fn apply_theme(pref: ThemePref, cx: &mut App) {
 
 pub fn new_session(cx: &mut App) {
     let state = AppState::global(cx);
-    let id = state.update(cx, |s, cx| s.create_session(cx));
+    let id = state.update(cx, AppState::create_session);
     session_window::open_session_window(id, cx);
 }
 
@@ -89,9 +89,9 @@ fn open_sessions_window(cx: &mut App) {
             cx,
         ))),
         window_min_size: Some(size(px(560.), px(380.))),
-        ..gpui_kit::component::TitleBar::window_options()
+        ..component::TitleBar::window_options()
     };
-    let result = gpui_kit::open_window(options, cx, |window, cx| {
+    let result = open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
             cx.set_global(SessionsWindowHandle(None));
             if cfg!(target_os = "macos") {
@@ -144,7 +144,7 @@ fn main() {
     init_logging(&paths);
     tracing::info!("starting, data in {}", paths.data.display());
 
-    let app = application().with_assets(crate::assets::Assets);
+    let app = application().with_assets(assets::Assets);
     app.on_reopen(|cx| {
         // Absent in self-test mode.
         if cx.has_global::<GlobalAppState>() {
@@ -160,7 +160,7 @@ fn main() {
     let primary = instance_lock.is_some();
     app.run(move |cx| {
             let _lock = &instance_lock;
-            gpui_kit::init(cx);
+            init(cx);
             theme::install(cx);
             if let Some(secs) = selftest_secs {
                 selftest(secs, cx);
@@ -190,7 +190,7 @@ fn main() {
                         }
                     }
                     None => request_quit(None, cx),
-                })
+                });
             });
             cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
             cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
@@ -264,14 +264,7 @@ fn selftest(secs: u64, cx: &mut App) {
         default_folder: std::env::temp_dir().join("ar-selftest"),
         local_offset: time::UtcOffset::UTC,
     };
-    let rt = match runtime::SessionRuntime::start(&session, &opts) {
-        Ok(rt) => rt,
-        Err(e) => {
-            tracing::error!("selftest start failed: {e}");
-            cx.quit();
-            return;
-        }
-    };
+    let rt = runtime::SessionRuntime::start(&session, &opts);
     cx.spawn(async move |cx| {
         let mut peak = 0.0f32;
         for i in 0..(secs * 10) {

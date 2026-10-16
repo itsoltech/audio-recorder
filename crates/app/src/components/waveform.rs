@@ -30,8 +30,8 @@ impl Waveform {
             id: id.into(),
             peaks,
             progress: None,
-            color: gpui_kit::white(),
-            played_color: gpui_kit::white(),
+            color: white(),
+            played_color: white(),
             on_seek: None,
             style: StyleRefinement::default(),
         }
@@ -95,7 +95,7 @@ impl RenderOnce for Waveform {
                         bounds
                     },
                     move |_, bounds, window, _| {
-                        paint(&peaks, progress, color, played_color, bounds, window)
+                        paint(&peaks, progress, color, played_color, bounds, window);
                     },
                 )
                 .size_full(),
@@ -103,6 +103,7 @@ impl RenderOnce for Waveform {
     }
 }
 
+#[expect(clippy::many_single_char_names, reason = "x, w and h of the drawing, a and b of a peak")]
 fn paint(
     peaks: &[(f32, f32)],
     progress: Option<f32>,

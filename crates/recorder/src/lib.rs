@@ -38,7 +38,7 @@ pub(crate) fn downmix(input: &[f32], channels: RecordChannels, out: &mut Vec<f32
     out.clear();
     match channels {
         RecordChannels::Stereo => out.extend_from_slice(input),
-        RecordChannels::Mono => out.extend(input.chunks_exact(2).map(|f| 0.5 * (f[0] + f[1]))),
+        RecordChannels::Mono => out.extend(input.as_chunks::<2>().0.iter().map(|f| f32::midpoint(f[0], f[1]))),
     }
 }
 
@@ -108,7 +108,7 @@ fn open_encoder(cfg: &RecorderConfig, file: File) -> io::Result<Box<dyn Encoder>
 }
 
 fn format_time(frames: u64) -> String {
-    let s = frames / SAMPLE_RATE as u64;
+    let s = frames / u64::from(SAMPLE_RATE);
     format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
@@ -177,8 +177,8 @@ pub fn start(
                     continue;
                 }
                 let data = &buf[..n];
-                for f in data.chunks_exact(2) {
-                    let m = 0.5 * (f[0] + f[1]);
+                for f in data.as_chunks::<2>().0 {
+                    let m = f32::midpoint(f[0], f[1]);
                     peak_acc.0 = peak_acc.0.min(m);
                     peak_acc.1 = peak_acc.1.max(m);
                     peak_acc.2 += 1;
@@ -188,7 +188,7 @@ pub fn start(
                     }
                 }
                 downmix(data, cfg.channels, &mut mixed);
-                let res = encoder.write(&mixed).and_then(|_| {
+                let res = encoder.write(&mixed).and_then(|()| {
                     if last_checkpoint.elapsed() >= Duration::from_secs(1) {
                         last_checkpoint = Instant::now();
                         encoder.checkpoint()
@@ -228,7 +228,7 @@ pub fn start(
                 session_id: cfg.session_id,
                 path: cfg.path.clone(),
                 started_at: journal.started_at,
-                duration_ms: frames * 1000 / SAMPLE_RATE as u64,
+                duration_ms: frames * 1000 / u64::from(SAMPLE_RATE),
                 format: cfg.format,
                 channels: cfg.channels,
                 peaks,

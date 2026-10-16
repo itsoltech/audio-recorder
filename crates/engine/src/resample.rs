@@ -32,7 +32,7 @@ impl StreamResampler {
                     .expect("valid resampler parameters"),
             )
         };
-        let out_max = inner.as_ref().map_or(CHUNK, |r| r.output_frames_max());
+        let out_max = inner.as_ref().map_or(CHUNK, Resampler::output_frames_max);
         Self {
             inner,
             chunk: CHUNK,
@@ -56,7 +56,7 @@ impl StreamResampler {
     }
 
     pub fn ratio(&self) -> f64 {
-        self.inner.as_ref().map_or(1.0, |r| r.resample_ratio())
+        self.inner.as_ref().map_or(1.0, Resampler::resample_ratio)
     }
 
     /// Feeds interleaved stereo frames; `emit` receives interleaved output.

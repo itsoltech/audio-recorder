@@ -78,7 +78,7 @@ impl RenderOnce for ChoiceButtons {
                             .label(label)
                             .small()
                             .disabled(disabled)
-                            .when(selected, |b| b.primary())
+                            .when(selected, ButtonVariants::primary)
                             .when_some(on_select, |b, f| {
                                 b.on_click(move |_, window, cx| f(&i, window, cx))
                             })

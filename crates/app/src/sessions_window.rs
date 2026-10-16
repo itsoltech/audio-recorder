@@ -73,7 +73,7 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
         // A recorder nobody named is known by its format.
         label: match &b.kind {
             BlockKind::Recorder(p) if b.name.as_deref().is_none_or(|n| n.trim().is_empty()) => {
-                p.format.label().to_string()
+                p.format.label().clone()
             }
             _ => ui::block_label(b),
         },
@@ -89,7 +89,7 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
         id,
         name: session.name.clone(),
         running: runtime.is_some(),
-        seconds: runtime.map_or(0.0, |r| r.seconds()),
+        seconds: runtime.map_or(0.0, super::runtime::SessionRuntime::seconds),
         errors: count(BlockState::Error),
         waiting: count(BlockState::Waiting),
         sources: with_role(BlockRole::Source),
@@ -119,9 +119,9 @@ fn when(t: OffsetDateTime, offset: UtcOffset) -> String {
 fn toggle_run(id: SessionId, cx: &mut App) {
     AppState::global(cx).update(cx, |s, cx| {
         if s.is_running(id) {
-            s.stop_session(id, cx)
+            s.stop_session(id, cx);
         } else {
-            s.start_session(id, cx)
+            s.start_session(id, cx);
         }
     });
 }
@@ -198,7 +198,7 @@ impl SessionsWindow {
     fn rename(id: SessionId, window: &mut Window, cx: &mut App) {
         let name = AppState::global(cx).read(cx).session(id).map(|s| s.name.clone()).unwrap_or_default();
         dialogs::rename(window, cx, "Rename session", name, move |name, _, cx| {
-            AppState::global(cx).update(cx, |s, cx| s.rename_session(id, name, cx));
+            AppState::global(cx).update(cx, |s, cx| s.rename_session(id, &name, cx));
         });
     }
 
@@ -308,7 +308,7 @@ impl SessionsWindow {
     }
 
     /// Title, how many sessions there are and run, settings and New session.
-    fn render_bar(&self, cards: &[Card], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_bar(cards: &[Card], cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let running = cards.iter().filter(|c| c.running).count();
@@ -351,7 +351,7 @@ impl SessionsWindow {
     /// One session: LED, tape label and signal chain; the counter while it
     /// runs, the takes while it does not; Start or Stop and the menu.
     /// Clicking the card opens the session.
-    fn render_card(&self, card: Card, cx: &mut Context<Self>) -> AnyElement {
+    fn render_card(card: Card, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let muted = theme.muted_foreground;
@@ -426,7 +426,7 @@ impl SessionsWindow {
     }
 
     /// An empty slot where the first card will be.
-    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_empty(cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let muted = theme.muted_foreground;
@@ -519,7 +519,7 @@ fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
         )
         .entry(
             MenuEntry::new("Duplicate", IconName::Copy, move |_, cx| {
-                AppState::global(cx).update(cx, |s, cx| s.duplicate_session(id, cx))
+                AppState::global(cx).update(cx, |s, cx| s.duplicate_session(id, cx));
             })
             .key("d", "D"),
         )
@@ -544,11 +544,11 @@ impl Render for SessionsWindow {
             )
         };
         let cards: Vec<Card> = ids.iter().filter_map(|id| card(*id, cx)).collect();
-        let bar = self.render_bar(&cards, cx).into_any_element();
+        let bar = Self::render_bar(&cards, cx).into_any_element();
         let body = if cards.is_empty() {
-            self.render_empty(cx).into_any_element()
+            Self::render_empty(cx).into_any_element()
         } else {
-            let rows: Vec<AnyElement> = cards.into_iter().map(|card| self.render_card(card, cx)).collect();
+            let rows: Vec<AnyElement> = cards.into_iter().map(|card| Self::render_card(card, cx)).collect();
             v_flex()
                 .id("sessions")
                 .flex_1()

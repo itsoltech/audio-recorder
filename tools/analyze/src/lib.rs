@@ -16,9 +16,9 @@ pub struct ContinuityReport {
 /// `s[n+1] = 2cos(w)·s[n] − s[n−1]`; the residual of that recursion stays
 /// near zero for clean audio and smooth level changes and jumps at breaks.
 pub fn continuity(samples: &[f32], sample_rate: u32, freq: f32) -> ContinuityReport {
-    let w = std::f64::consts::TAU * freq as f64 / sample_rate as f64;
+    let w = std::f64::consts::TAU * f64::from(freq) / f64::from(sample_rate);
     let c2 = 2.0 * w.cos();
-    let period = (sample_rate as f64 / freq as f64).ceil() as usize;
+    let period = (f64::from(sample_rate) / f64::from(freq)).ceil() as usize;
     let window = period * 2;
     let merge = (sample_rate / 100) as usize; // 10 ms
     let mut out = Vec::new();
@@ -26,8 +26,8 @@ pub fn continuity(samples: &[f32], sample_rate: u32, freq: f32) -> ContinuityRep
     let mut env = Envelope::new(window);
     for n in 1..samples.len().saturating_sub(1) {
         env.push(samples[n - 1].abs());
-        let r = samples[n + 1] as f64 - c2 * samples[n] as f64 + samples[n - 1] as f64;
-        let amp = env.max() as f64;
+        let r = f64::from(samples[n + 1]) - c2 * f64::from(samples[n]) + f64::from(samples[n - 1]);
+        let amp = f64::from(env.max());
         let threshold = (0.05 * amp).max(1e-4);
         if r.abs() > threshold && n > window {
             if last_flag.is_none_or(|p| n - p > merge) {
@@ -74,7 +74,7 @@ pub fn detect_clicks(samples: &[f32], sample_rate: u32) -> Vec<usize> {
     let diffs: Vec<f32> = samples.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
     let max = diffs.iter().copied().fold(0.0, f32::max);
     let mut sorted = diffs.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_by(f32::total_cmp);
     let median = sorted[sorted.len() / 2];
     let threshold = 0.3 * max;
     if max <= 0.0 || threshold < 6.0 * median.max(1e-6) && max < 0.05 {
@@ -106,8 +106,8 @@ pub struct SyncReport {
 pub fn sync(a: &[f32], b: &[f32], sample_rate: u32) -> SyncReport {
     let ca = detect_clicks(a, sample_rate);
     let cb = detect_clicks(b, sample_rate);
-    let max_dist = (sample_rate / 2) as i64;
-    let ms = |frames: i64| frames as f64 * 1000.0 / sample_rate as f64;
+    let max_dist = i64::from(sample_rate / 2);
+    let ms = |frames: i64| frames as f64 * 1000.0 / f64::from(sample_rate);
     let offsets: Vec<f64> = ca
         .iter()
         .filter_map(|&pa| {
@@ -135,7 +135,7 @@ pub fn window_rms_db(samples: &[f32], sample_rate: u32, window_ms: f32) -> Vec<f
     samples
         .chunks_exact(n)
         .map(|w| {
-            let rms = (w.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / n as f64).sqrt();
+            let rms = (w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / n as f64).sqrt();
             (20.0 * rms.max(1e-6).log10()) as f32
         })
         .collect()
@@ -152,7 +152,7 @@ pub fn gated_rms_db(reference: &[f32], processed: &[f32], sample_rate: u32, gate
         if *db < gate_db
             && let Some(w) = processed.get(i * n..(i + 1) * n)
         {
-            sum += w.iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+            sum += w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
             count += n;
         }
     }

@@ -64,7 +64,7 @@ pub struct Inspector {
     label: Option<Entity<InputState>>,
     /// Response graphs shown large, in a wider inspector.
     expanded: bool,
-    _subs: Vec<Subscription>,
+    subs: Vec<Subscription>,
     _base: Vec<Subscription>,
 }
 
@@ -117,7 +117,7 @@ impl Inspector {
             app_query: None,
             label: None,
             expanded: false,
-            _subs: Vec::new(),
+            subs: Vec::new(),
             _base: base,
         }
     }
@@ -183,7 +183,7 @@ impl Inspector {
         AppState::global(cx).update(cx, |s, cx| s.set_block_kind(session, id, kind, cx));
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "a slider is described by its label, help, range, step, value and setter")]
     fn add_slider(
         &mut self,
         label: &str,
@@ -204,11 +204,9 @@ impl Inspector {
                 .default_value(value.clamp(min, max))
         });
         let index = self.sliders.len();
-        self._subs.push(cx.subscribe(&state, move |this, _, ev: &SliderEvent, cx| {
-            let v = match ev {
-                SliderEvent::Change(v) => v.start(),
-                _ => return,
-            };
+        self.subs.push(cx.subscribe(&state, move |this, _, ev: &SliderEvent, cx| {
+            let SliderEvent::Change(v) = ev else { return };
+            let v = v.start();
             if let Some(s) = this.sliders.get_mut(index) {
                 s.value = v;
             }
@@ -228,7 +226,7 @@ impl Inspector {
     pub fn set_block(&mut self, block: Option<BlockId>, window: &mut Window, cx: &mut Context<Self>) {
         self.block = block;
         self.sliders.clear();
-        self._subs.clear();
+        self.subs.clear();
         self.template = None;
         self.app_query = None;
         self.label = None;
@@ -243,7 +241,7 @@ impl Inspector {
                     .default_value(b.name.clone().unwrap_or_default())
             });
             let (session, id) = (self.session, b.id);
-            self._subs.push(cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
+            self.subs.push(cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
                 if !matches!(ev, InputEvent::Change) {
                     return;
                 }
@@ -253,7 +251,7 @@ impl Inspector {
                         if let Some(b) = sess.block_mut(id) {
                             b.name = (!value.is_empty()).then_some(value);
                         }
-                    })
+                    });
                 });
             }));
             self.label = Some(input);
@@ -261,7 +259,7 @@ impl Inspector {
         match kind {
             BlockKind::Application(_) => {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search applications"));
-                self._subs.push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
+                self.subs.push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
                     if matches!(ev, InputEvent::Change) {
                         cx.notify();
                     }
@@ -349,7 +347,7 @@ impl Inspector {
             }
             BlockKind::Recorder(p) => {
                 if let RecordFormat::Opus { bitrate_kbps } = p.format {
-                    self.add_slider("Bitrate", help::RECORDER_BITRATE, 16.0, 256.0, 8.0, bitrate_kbps as f32, kbps, Rc::new(|k, v| {
+                    self.add_slider("Bitrate", help::RECORDER_BITRATE, 16.0, 256.0, 8.0, f32::from(bitrate_kbps), kbps, Rc::new(|k, v| {
                         if let BlockKind::Recorder(p) = k
                             && let RecordFormat::Opus { bitrate_kbps } = &mut p.format
                         {
@@ -358,7 +356,7 @@ impl Inspector {
                     }), cx);
                 }
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(p.name_template.clone()));
-                self._subs.push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
+                self.subs.push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
                     if matches!(ev, InputEvent::Change) {
                         let value = input.read(cx).value().to_string();
                         this.apply(move |k| {
@@ -452,7 +450,7 @@ impl Inspector {
                             .on_select(move |i, _, cx| {
                                 let params = InputDeviceParams { device: device.clone(), channels: values[*i] };
                                 state.update(cx, |s, cx| {
-                                    s.set_block_kind(session, block, BlockKind::InputDevice(params), cx)
+                                    s.set_block_kind(session, block, BlockKind::InputDevice(params), cx);
                                 });
                             })
                             .into_any_element(),

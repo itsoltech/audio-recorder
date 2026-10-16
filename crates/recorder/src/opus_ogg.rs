@@ -31,7 +31,7 @@ impl OpusEncoder {
         };
         let mut encoder =
             opus::Encoder::new(48_000, ch, opus::Application::Audio).map_err(err)?;
-        let bitrate = (bitrate_kbps.clamp(16, 256) as i32) * 1000;
+        let bitrate = i32::from(bitrate_kbps.clamp(16, 256)) * 1000;
         encoder
             .set_bitrate(opus::Bitrate::Bits(bitrate))
             .map_err(err)?;
@@ -120,13 +120,13 @@ impl Encoder for OpusEncoder {
     }
 
     fn finish(mut self: Box<Self>) -> io::Result<()> {
+        use std::io::Write;
         let len = FRAME * self.channels;
         let real = self.pending.len() / self.channels;
         let mut last = std::mem::take(&mut self.pending);
         last.resize(len, 0.0);
         self.encode_frame(&last, real, PacketWriteEndInfo::EndStream)?;
         let mut inner = self.writer.into_inner();
-        use std::io::Write;
         inner.flush()?;
         inner.get_ref().sync_all()
     }
