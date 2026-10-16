@@ -720,10 +720,12 @@ impl Render for Inspector {
         let block_id = block.id;
         let enabled = block.enabled;
         let body = self.render_body(&block.kind, running, cx);
-        v_flex()
-            .id("inspector")
-            .size_full()
-            .overflow_y_scroll()
+        // The content keeps its natural height inside the scrolling panel;
+        // laid out at the panel's height, the graph and the meters would
+        // shrink instead of scrolling when the takes drawer opens.
+        let content = v_flex()
+            .flex_none()
+            .w_full()
             .p_3()
             .gap_1()
             .child(
@@ -776,7 +778,12 @@ impl Render for Inspector {
             .when_some(self.label.clone(), |d, input| {
                 d.child(section("Label").help(help::LABEL)).child(Input::new(&input).small())
             })
-            .children(body)
+            .children(body);
+        div()
+            .id("inspector")
+            .size_full()
+            .overflow_y_scroll()
+            .child(content)
             .into_any_element()
     }
 }
