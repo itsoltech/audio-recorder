@@ -56,13 +56,8 @@ impl FlacEncoder {
             self.framebuf = FrameBuf::with_size(self.channels, frames.max(16)).map_err(err)?;
         }
         self.framebuf.fill_interleaved(samples).map_err(err)?;
-        let frame = flacenc::encode_fixed_size_frame(
-            &self.config,
-            &self.framebuf,
-            self.frame_number,
-            &self.info,
-        )
-        .map_err(err)?;
+        let frame = flacenc::encode_fixed_size_frame(&self.config, &self.framebuf, self.frame_number, &self.info)
+            .map_err(err)?;
         self.info.update_frame_info(&frame);
         let mut sink = ByteSink::new();
         frame.write(&mut sink).map_err(err)?;
@@ -82,8 +77,11 @@ fn streaminfo_bytes(info: &StreamInfo) -> io::Result<Vec<u8>> {
 impl Encoder for FlacEncoder {
     fn write(&mut self, samples: &[f32]) -> io::Result<()> {
         let scale = if self.bits == 16 { 32767.0 } else { 8_388_607.0 };
-        self.pending
-            .extend(samples.iter().map(|s| (s.clamp(-1.0, 1.0) * scale).round() as i32));
+        self.pending.extend(
+            samples
+                .iter()
+                .map(|s| (s.clamp(-1.0, 1.0) * scale).round() as i32),
+        );
         let block = BLOCK * self.channels;
         while self.pending.len() >= block {
             let chunk: Vec<i32> = self.pending.drain(..block).collect();

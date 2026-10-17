@@ -17,9 +17,7 @@ impl Eq5 {
         let mut eq = Self {
             current: *p,
             target: *p,
-            filters: std::array::from_fn(|_| {
-                std::array::from_fn(|_| DirectForm2Transposed::<f32>::new(identity()))
-            }),
+            filters: std::array::from_fn(|_| std::array::from_fn(|_| DirectForm2Transposed::<f32>::new(identity()))),
             active: [false; 5],
         };
         for i in 0..5 {

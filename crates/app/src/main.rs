@@ -71,7 +71,9 @@ pub fn new_session(cx: &mut App) {
 
 fn open_sessions_window(cx: &mut App) {
     if let Some(Some(handle)) = cx.try_global::<SessionsWindowHandle>().map(|h| h.0)
-        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
     {
         return;
     }
@@ -83,11 +85,7 @@ fn open_sessions_window(cx: &mut App) {
             // Centered in the title bar.
             traffic_light_position: Some(point(px(14.), px((bar - 14.) / 2.))),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(700.), px(540.)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(700.), px(540.)), cx))),
         window_min_size: Some(size(px(560.), px(380.))),
         ..component::TitleBar::window_options()
     };
@@ -151,75 +149,71 @@ fn main() {
             open_sessions_window(cx);
         }
     });
-    let selftest_secs = std::env::var("AR_SELFTEST").ok().and_then(|v| v.parse::<u64>().ok());
-    let instance_lock = if selftest_secs.is_some() {
-        None
-    } else {
-        ar_library::acquire_instance_lock(&paths)
-    };
+    let selftest_secs = std::env::var("AR_SELFTEST")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok());
+    let instance_lock = if selftest_secs.is_some() { None } else { ar_library::acquire_instance_lock(&paths) };
     let primary = instance_lock.is_some();
     app.run(move |cx| {
-            let _lock = &instance_lock;
-            init(cx);
-            theme::install(cx);
-            if let Some(secs) = selftest_secs {
-                selftest(secs, cx);
-                return;
-            }
-            editor::bind_keys(cx);
-            let state = cx.new(|_| AppState::load(paths, local_offset, primary));
-            cx.set_global(GlobalAppState(state.clone()));
-            state.update(cx, |_, cx| AppState::start_catalog_refresh(cx));
-            let theme = state.read(cx).settings.theme;
-            apply_theme(theme, cx);
+        let _lock = &instance_lock;
+        init(cx);
+        theme::install(cx);
+        if let Some(secs) = selftest_secs {
+            selftest(secs, cx);
+            return;
+        }
+        editor::bind_keys(cx);
+        let state = cx.new(|_| AppState::load(paths, local_offset, primary));
+        cx.set_global(GlobalAppState(state.clone()));
+        state.update(cx, |_, cx| AppState::start_catalog_refresh(cx));
+        let theme = state.read(cx).settings.theme;
+        apply_theme(theme, cx);
 
-            let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-            cx.bind_keys([
-                KeyBinding::new(&format!("{modifier}-q"), Quit, None),
-                KeyBinding::new(&format!("{modifier}-n"), NewSession, None),
-                KeyBinding::new(&format!("{modifier}-0"), ShowSessions, None),
-            ]);
-            // Global action handlers run while the window that dispatched the
-            // action is being updated, so updating that window from here would
-            // fail. Defer until the dispatch is over.
-            cx.on_action(|_: &Quit, cx| {
-                cx.defer(|cx| match cx.active_window() {
-                    Some(w) => {
-                        if w.update(cx, |_, window, cx| request_quit(Some(window), cx)).is_err() {
-                            request_quit(None, cx);
-                        }
+        let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        cx.bind_keys([
+            KeyBinding::new(&format!("{modifier}-q"), Quit, None),
+            KeyBinding::new(&format!("{modifier}-n"), NewSession, None),
+            KeyBinding::new(&format!("{modifier}-0"), ShowSessions, None),
+        ]);
+        // Global action handlers run while the window that dispatched the
+        // action is being updated, so updating that window from here would
+        // fail. Defer until the dispatch is over.
+        cx.on_action(|_: &Quit, cx| {
+            cx.defer(|cx| match cx.active_window() {
+                Some(w) => {
+                    if w.update(cx, |_, window, cx| request_quit(Some(window), cx))
+                        .is_err()
+                    {
+                        request_quit(None, cx);
                     }
-                    None => request_quit(None, cx),
-                });
+                }
+                None => request_quit(None, cx),
             });
-            cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
-            cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
-            cx.set_menus(vec![
-                Menu {
-                    name: "audio-recorder".into(),
-                    items: vec![
-                        MenuItem::action("New Session", NewSession),
-                        MenuItem::action("Sessions", ShowSessions),
-                        MenuItem::separator(),
-                        MenuItem::action("Quit", Quit),
-                    ],
-                    disabled: false,
-                },
-            ]);
-            cx.on_app_quit(|cx| {
-                AppState::global(cx).update(cx, |s, cx| {
-                    s.flush_saves(cx);
-                    s.stop_all_blocking();
-                });
-                async {}
-            })
-            .detach();
-            open_sessions_window(cx);
-            cx.activate(true);
-
         });
+        cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
+        cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
+        cx.set_menus(vec![Menu {
+            name: "audio-recorder".into(),
+            items: vec![
+                MenuItem::action("New Session", NewSession),
+                MenuItem::action("Sessions", ShowSessions),
+                MenuItem::separator(),
+                MenuItem::action("Quit", Quit),
+            ],
+            disabled: false,
+        }]);
+        cx.on_app_quit(|cx| {
+            AppState::global(cx).update(cx, |s, cx| {
+                s.flush_saves(cx);
+                s.stop_all_blocking();
+            });
+            async {}
+        })
+        .detach();
+        open_sessions_window(cx);
+        cx.activate(true);
+    });
 }
-
 
 /// Development aid: records system audio for `secs` seconds, logs the result
 /// and quits. Run with `AR_SELFTEST=5 open target/debug/audio-recorder.app`.
@@ -284,7 +278,10 @@ fn selftest(secs: u64, cx: &mut App) {
                 }
             }
         }
-        let state = rt.blocks.get(&src).map(|b| (b.telemetry.state(), b.telemetry.message()));
+        let state = rt
+            .blocks
+            .get(&src)
+            .map(|b| (b.telemetry.state(), b.telemetry.message()));
         let finished = rt.stop();
         for f in &finished {
             tracing::info!(

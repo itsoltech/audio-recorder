@@ -49,17 +49,19 @@ pub fn transport_pill(id: impl Into<ElementId>, fill: f32, c: &Console, fg: Hsla
 /// outlined with a dot to start, filled with a square to stop.
 pub fn transport_button(id: impl Into<ElementId>, label: &str, stop: bool, c: &Console, fg: Hsla) -> Stateful<Div> {
     transport_pill(id, if stop { 1.0 } else { 0.0 }, c, fg)
-        .child(if stop {
-            div().size(px(8.)).bg(white())
-        } else {
-            div().size(px(8.)).rounded_full().bg(c.record)
-        })
+        .child(if stop { div().size(px(8.)).bg(white()) } else { div().size(px(8.)).rounded_full().bg(c.record) })
         .child(label.to_uppercase())
 }
 
 /// A labelled key with an icon, e.g. NEW SESSION: amber when `filled`,
 /// otherwise outlined like a module.
-pub fn key_button(id: impl Into<ElementId>, label: &str, icon: impl Into<Icon>, filled: bool, cx: &App) -> Stateful<Div> {
+pub fn key_button(
+    id: impl Into<ElementId>,
+    label: &str,
+    icon: impl Into<Icon>,
+    filled: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let theme = cx.theme();
     let c = theme::console(cx);
     let (bg, fg, line) = if filled {
@@ -87,7 +89,11 @@ pub fn key_button(id: impl Into<ElementId>, label: &str, icon: impl Into<Icon>, 
         .font_weight(FontWeight::BOLD)
         .text_size(px(13.))
         .map(|d| if filled { d.hover(|d| d.opacity(0.9)) } else { d.hover(move |d| d.bg(hover)) })
-        .child(icon.into().small().text_color(if filled { fg } else { c.value }))
+        .child(
+            icon.into()
+                .small()
+                .text_color(if filled { fg } else { c.value }),
+        )
         .child(label.to_uppercase())
 }
 

@@ -1,0 +1,9 @@
+# The code is written in lines of up to 120 columns. Element builders
+# (GPUI's div().flex().gap(..)...) keep one call per line, while a
+# two-step call such as `self.width.go(0.0, motion::MEDIUM, ease, cx)`
+# stays on one line. Short if/else and let-else expressions stay inline.
+max_width = 120
+chain_width = 64
+fn_call_width = 100
+single_line_if_else_max_width = 100
+single_line_let_else_max_width = 100

@@ -4,8 +4,8 @@
 //! the current default output; the aggregate's `IOProc` receives the tapped
 //! audio as input.
 
-use std::collections::{HashMap, HashSet};
 use std::cell::UnsafeCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -18,34 +18,27 @@ use ar_graph::{AppRef, ChannelSel};
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{
-    NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSWorkspace,
-};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSWorkspace};
 use objc2_core_audio::{
-    AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart,
-    AudioDeviceStop, AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap,
-    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData,
-    AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress, CATapDescription,
-    CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceIsStackedKey,
-    kAudioAggregateDeviceMainSubDeviceKey, kAudioAggregateDeviceNameKey,
-    kAudioAggregateDeviceSubDeviceListKey, kAudioAggregateDeviceTapAutoStartKey,
-    kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioDevicePropertyDeviceUID,
-    kAudioDevicePropertyNominalSampleRate, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioHardwarePropertyProcessObjectList,
+    AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop,
+    AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap, AudioHardwareDestroyAggregateDevice,
+    AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
+    AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey,
+    kAudioAggregateDeviceIsStackedKey, kAudioAggregateDeviceMainSubDeviceKey, kAudioAggregateDeviceNameKey,
+    kAudioAggregateDeviceSubDeviceListKey, kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey,
+    kAudioAggregateDeviceUIDKey, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyNominalSampleRate,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList,
     kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
-    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
-    kAudioProcessPropertyPID, kAudioSubDeviceUIDKey,
-    kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
+    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID,
+    kAudioSubDeviceUIDKey, kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::{
-    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
-    kAudioFormatFlagIsNonInterleaved,
+    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, kAudioFormatFlagIsNonInterleaved,
 };
 use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
 use objc2_foundation::{
-    NSArray, NSBundle, NSDictionary, NSFileManager, NSNumber, NSPoint, NSProcessInfo, NSRect,
-    NSSize, NSString,
+    NSArray, NSBundle, NSDictionary, NSFileManager, NSNumber, NSPoint, NSProcessInfo, NSRect, NSSize, NSString,
 };
 
 use crate::watch::op;
@@ -65,12 +58,7 @@ fn get_prop<T: Copy>(obj: AudioObjectID, selector: u32) -> Option<T> {
     get_prop_q(obj, selector, std::ptr::null(), 0)
 }
 
-fn get_prop_q<T: Copy>(
-    obj: AudioObjectID,
-    selector: u32,
-    qualifier: *const c_void,
-    qualifier_size: u32,
-) -> Option<T> {
+fn get_prop_q<T: Copy>(obj: AudioObjectID, selector: u32, qualifier: *const c_void, qualifier_size: u32) -> Option<T> {
     let address = addr(selector);
     // SAFETY: only used with plain-old-data property types.
     let mut value: T = unsafe { std::mem::zeroed() };
@@ -96,13 +84,7 @@ fn get_array(obj: AudioObjectID, selector: u32) -> Vec<AudioObjectID> {
     let mut size = 0u32;
     // SAFETY: `address` and `size` live for the call; there is no qualifier.
     let status = unsafe {
-        AudioObjectGetPropertyDataSize(
-            obj,
-            NonNull::from(&address),
-            0,
-            std::ptr::null(),
-            NonNull::from(&mut size),
-        )
+        AudioObjectGetPropertyDataSize(obj, NonNull::from(&address), 0, std::ptr::null(), NonNull::from(&mut size))
     };
     if status != 0 || size == 0 {
         return Vec::new();
@@ -184,15 +166,7 @@ fn parent_pid(pid: i32) -> Option<i32> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: `info` is a writable `proc_bsdinfo` of `size` bytes.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     (n == size).then_some(info.pbi_ppid as i32)
 }
 
@@ -237,17 +211,14 @@ fn running_apps() -> Vec<RunningApp> {
             .runningApplications()
             .iter()
             .map(|app| RunningApp {
-            pid: app.processIdentifier(),
-            name: app
-                .localizedName()
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-            bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
-            executable: app
-                .executableURL()
-                .and_then(|u| u.lastPathComponent())
-                .map(|s| s.to_string()),
-            regular: app.activationPolicy() == NSApplicationActivationPolicy::Regular,
+                pid: app.processIdentifier(),
+                name: app.localizedName().map(|s| s.to_string()).unwrap_or_default(),
+                bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
+                executable: app
+                    .executableURL()
+                    .and_then(|u| u.lastPathComponent())
+                    .map(|s| s.to_string()),
+                regular: app.activationPolicy() == NSApplicationActivationPolicy::Regular,
             })
             .collect()
     })
@@ -284,9 +255,7 @@ fn app_process_objects(app: &AppRef) -> (bool, Vec<AudioProcess>) {
             }
             if roots.is_empty() {
                 // Plain processes without an app bundle (e.g. CLI tools).
-                return app.bundle_id.is_none()
-                    && app.executable.is_some()
-                    && executable_name(p.pid) == app.executable;
+                return app.bundle_id.is_none() && app.executable.is_some() && executable_name(p.pid) == app.executable;
             }
             roots.iter().any(|r| descends_from(p.pid, *r))
         })
@@ -323,9 +292,7 @@ fn png_from_image(image: &NSImage) -> Option<Arc<Vec<u8>>> {
     let cg = unsafe { image.CGImageForProposedRect_context_hints(&raw mut rect, None, None) }?;
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &cg);
     // SAFETY: PNG output accepts an empty properties dictionary.
-    let data = unsafe {
-        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
-    }?;
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
     Some(Arc::new(data.to_vec()))
 }
 
@@ -387,14 +354,13 @@ fn installed_app(path: &Path) -> Option<AppInfo> {
         return None;
     }
     let bundle_id = bundle.bundleIdentifier().map(|s| s.to_string());
-    let executable = value("CFBundleExecutable")
-        .and_then(|v| v.downcast_ref::<NSString>().map(ToString::to_string));
-    let shown = NSFileManager::defaultManager().displayNameAtPath(&path).to_string();
+    let executable = value("CFBundleExecutable").and_then(|v| v.downcast_ref::<NSString>().map(ToString::to_string));
+    let shown = NSFileManager::defaultManager()
+        .displayNameAtPath(&path)
+        .to_string();
     let display_name = shown.strip_suffix(".app").unwrap_or(&shown).to_string();
     let key = bundle_id.clone().unwrap_or_else(|| display_name.clone());
-    let icon_png = cached_icon(&key, || {
-        png_from_image(&NSWorkspace::sharedWorkspace().iconForFile(&path))
-    });
+    let icon_png = cached_icon(&key, || png_from_image(&NSWorkspace::sharedWorkspace().iconForFile(&path)));
     Some(AppInfo {
         app: AppRef {
             display_name,
@@ -414,7 +380,14 @@ pub fn list_installed_apps() -> Vec<AppInfo> {
     let mut out: Vec<AppInfo> = app_bundles()
         .iter()
         .filter_map(|p| objc2::rc::autoreleasepool(|_| installed_app(p)))
-        .filter(|a| seen.insert(a.app.bundle_id.clone().unwrap_or_else(|| a.app.display_name.clone())))
+        .filter(|a| {
+            seen.insert(
+                a.app
+                    .bundle_id
+                    .clone()
+                    .unwrap_or_else(|| a.app.display_name.clone()),
+            )
+        })
         .collect();
     out.sort_by_key(|a| a.app.display_name.to_lowercase());
     out
@@ -470,7 +443,10 @@ pub fn list_apps() -> Vec<AppInfo> {
         let Some(exe) = executable_name(p.pid) else {
             continue;
         };
-        if out.iter().any(|a| a.app.executable.as_deref() == Some(exe.as_str())) {
+        if out
+            .iter()
+            .any(|a| a.app.executable.as_deref() == Some(exe.as_str()))
+        {
             continue;
         }
         out.push(AppInfo {
@@ -485,9 +461,12 @@ pub fn list_apps() -> Vec<AppInfo> {
         });
     }
     out.sort_by(|a, b| {
-        b.playing
-            .cmp(&a.playing)
-            .then_with(|| a.app.display_name.to_lowercase().cmp(&b.app.display_name.to_lowercase()))
+        b.playing.cmp(&a.playing).then_with(|| {
+            a.app
+                .display_name
+                .to_lowercase()
+                .cmp(&b.app.display_name.to_lowercase())
+        })
     });
     out
 }
@@ -534,8 +513,7 @@ unsafe extern "C-unwind" fn io_proc(
         return 0;
     }
     // SAFETY: the list holds `mNumberBuffers` buffers, stored inline after its header.
-    let buffers: &[AudioBuffer] =
-        unsafe { std::slice::from_raw_parts((*list).mBuffers.as_ptr(), n) };
+    let buffers: &[AudioBuffer] = unsafe { std::slice::from_raw_parts((*list).mBuffers.as_ptr(), n) };
     if state.layout[0].load(Ordering::Relaxed) == 0 {
         for (i, b) in buffers.iter().take(4).enumerate() {
             state.layout[1 + i * 2].store(b.mNumberChannels, Ordering::Relaxed);
@@ -549,9 +527,7 @@ unsafe extern "C-unwind" fn io_proc(
         }
         // SAFETY: a tap delivers 32-bit float samples; `mData` points at `mDataByteSize` bytes that
         // stay valid during the call.
-        unsafe {
-            std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4)
-        }
+        unsafe { std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4) }
     };
     let frames;
     let mut nonzero = false;
@@ -689,10 +665,7 @@ impl TapStream {
             },
             // SAFETY: `list` is an array of process objects, as the initializer expects.
             Target::System => unsafe {
-                CATapDescription::initStereoGlobalTapButExcludeProcesses(
-                    CATapDescription::alloc(),
-                    &list,
-                )
+                CATapDescription::initStereoGlobalTapButExcludeProcesses(CATapDescription::alloc(), &list)
             },
         };
         // SAFETY: plain setters on a description owned here.
@@ -760,9 +733,7 @@ impl TapStream {
         if status != 0 {
             // SAFETY: `tap` was created above and is not used again.
             unsafe { AudioHardwareDestroyProcessTap(tap) };
-            return Err(CaptureError::Other(format!(
-                "Could not create aggregate device ({status})"
-            )));
+            return Err(CaptureError::Other(format!("Could not create aggregate device ({status})")));
         }
 
         let format: AudioStreamBasicDescription =
@@ -801,14 +772,8 @@ impl TapStream {
         let mut proc_id: AudioDeviceIOProcID = None;
         // SAFETY: `state` stays valid until the IOProc is destroyed, in `Teardown::run` or on the
         // error paths below; `proc_id` is writable.
-        let status = unsafe {
-            AudioDeviceCreateIOProcID(
-                aggregate,
-                Some(io_proc),
-                state.cast(),
-                NonNull::from(&mut proc_id),
-            )
-        };
+        let status =
+            unsafe { AudioDeviceCreateIOProcID(aggregate, Some(io_proc), state.cast(), NonNull::from(&mut proc_id)) };
         if status != 0 {
             // SAFETY: no IOProc was created, so nothing else holds `state`; the devices were
             // created above and are not used again.
@@ -843,7 +808,9 @@ impl TapStream {
         );
         // The first checks run at once; right after boot there may be no
         // instant 10 s ago, then they wait like any later check.
-        let long_ago = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
         Ok(Self {
             tap,
             aggregate,
@@ -890,14 +857,25 @@ impl TapStream {
             frames_now,
             s.nonzero_frames.load(Ordering::Relaxed),
             peak,
-            l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8],
+            l[0],
+            l[1],
+            l[2],
+            l[3],
+            l[4],
+            l[5],
+            l[6],
+            l[7],
+            l[8],
             audio_capture_permission(),
         );
     }
 
     /// Re-evaluates process membership at most once per second.
     fn check(&self) -> (bool, bool) {
-        let mut guard = self.last_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self
+            .last_check
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0.elapsed() < Duration::from_secs(1) {
             return (guard.1, guard.2);
         }
@@ -955,12 +933,14 @@ impl CaptureStream for TapStream {
         if !silent {
             return false;
         }
-        let mut last = self.last_denied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = self
+            .last_denied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if last.0.elapsed() >= Duration::from_secs(2) {
             // An app that plays digital silence also delivers only zeros,
             // so trust TCC when it reports the permission as granted.
-            let denied =
-                audio_capture_permission() != MicPermission::Granted && self.source_playing();
+            let denied = audio_capture_permission() != MicPermission::Granted && self.source_playing();
             *last = (Instant::now(), denied);
         }
         last.1
@@ -1038,10 +1018,8 @@ pub fn audio_capture_permission() -> MicPermission {
     // SAFETY: dlopen and dlsym get valid C strings, and the symbol, if present, has the signature
     // of `TCCAccessPreflight`.
     let f = PREFLIGHT.get_or_init(|| unsafe {
-        let lib = libc::dlopen(
-            c"/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC".as_ptr(),
-            libc::RTLD_NOW,
-        );
+        let lib =
+            libc::dlopen(c"/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC".as_ptr(), libc::RTLD_NOW);
         if lib.is_null() {
             return None;
         }

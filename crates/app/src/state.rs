@@ -141,11 +141,7 @@ impl AppState {
             loop {
                 let (apps, inputs, outputs) = cx
                     .background_spawn(async move {
-                        (
-                            ar_capture::list_apps(),
-                            ar_capture::list_inputs(),
-                            ar_capture::list_outputs(),
-                        )
+                        (ar_capture::list_apps(), ar_capture::list_inputs(), ar_capture::list_outputs())
                     })
                     .await;
                 let alive = this.update(cx, |s, cx| {
@@ -154,7 +150,10 @@ impl AppState {
                     let changed = s.inputs != inputs
                         || s.outputs != outputs
                         || s.apps.len() != apps.len()
-                        || s.apps.iter().zip(&apps).any(|(a, b)| a.app != b.app || a.playing != b.playing);
+                        || s.apps
+                            .iter()
+                            .zip(&apps)
+                            .any(|(a, b)| a.app != b.app || a.playing != b.playing);
                     s.apps = apps;
                     s.inputs = inputs;
                     s.outputs = outputs;
@@ -244,10 +243,8 @@ impl AppState {
             if let Some(png) = &a.icon_png
                 && !self.icons.contains_key(&key)
             {
-                self.icons.insert(
-                    key,
-                    Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())),
-                );
+                self.icons
+                    .insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
             }
         }
     }
@@ -327,12 +324,7 @@ impl AppState {
     }
 
     /// Applies a change to a session and schedules saving it.
-    pub fn update_session(
-        &mut self,
-        id: SessionId,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut Session),
-    ) {
+    pub fn update_session(&mut self, id: SessionId, cx: &mut Context<Self>, f: impl FnOnce(&mut Session)) {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
             f(s);
             self.dirty.insert(id);
@@ -357,13 +349,7 @@ impl AppState {
     }
 
     /// Updates block parameters; applied live when the session runs.
-    pub fn set_block_kind(
-        &mut self,
-        session: SessionId,
-        block: BlockId,
-        kind: BlockKind,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_block_kind(&mut self, session: SessionId, block: BlockId, kind: BlockKind, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtimes.get(&session) {
             rt.set_params(block, &kind);
         }
@@ -374,13 +360,7 @@ impl AppState {
         });
     }
 
-    pub fn set_block_enabled(
-        &mut self,
-        session: SessionId,
-        block: BlockId,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_block_enabled(&mut self, session: SessionId, block: BlockId, enabled: bool, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtimes.get(&session) {
             rt.set_enabled(block, enabled);
         }
@@ -393,9 +373,7 @@ impl AppState {
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         self.save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(500))
-                .await;
+            cx.background_executor().timer(Duration::from_millis(500)).await;
             let _ = this.update(cx, AppState::flush_saves);
         }));
     }

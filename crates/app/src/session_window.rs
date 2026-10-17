@@ -7,14 +7,12 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Selectable, Sizable, TitleBar, WindowExt, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Selectable, Sizable, TitleBar, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::menu::{self, ConsoleMenu};
 use crate::components::buttons::transport_pill;
+use crate::components::menu::{self, ConsoleMenu};
 use crate::components::{Hint, Led, SectionTitle, TapeCounter, Title};
 use crate::editor::{DragPreview, EditorEvent, GraphEditor, LibraryDrag, Selection};
 use crate::inspector::{Inspector, InspectorEvent};
@@ -84,7 +82,8 @@ impl SessionWindow {
                             Selection::Block(id) => Some(id),
                             _ => None,
                         };
-                        this.inspector.update(cx, |i, cx| i.set_block(block, window, cx));
+                        this.inspector
+                            .update(cx, |i, cx| i.set_block(block, window, cx));
                         this.update_inspector(cx);
                     }
                     EditorEvent::Inspect => this.set_inspector(true, cx),
@@ -107,7 +106,10 @@ impl SessionWindow {
         ];
         // The canvas gets the whole width; an empty session starts with
         // the sources to add.
-        let empty = state.read(cx).session(session).is_none_or(|s| s.blocks.is_empty());
+        let empty = state
+            .read(cx)
+            .session(session)
+            .is_none_or(|s| s.blocks.is_empty());
         Self {
             session,
             editor,
@@ -163,7 +165,8 @@ impl SessionWindow {
     /// The drawer grows and shrinks like an accordion.
     fn set_takes(&mut self, open: bool, cx: &App) {
         self.takes_open = open;
-        self.takes_height.go(if open { 1.0 } else { 0.0 }, motion::FAST, motion::smooth_out, cx);
+        self.takes_height
+            .go(if open { 1.0 } else { 0.0 }, motion::FAST, motion::smooth_out, cx);
     }
 
     /// Opens the palette on `role`, switches group, or closes it when the
@@ -171,7 +174,8 @@ impl SessionWindow {
     fn toggle_palette(&mut self, role: BlockRole, cx: &App) {
         if self.palette == Some(role) {
             self.palette = None;
-            self.palette_width.go(0.0, motion::MEDIUM, motion::smooth_out, cx);
+            self.palette_width
+                .go(0.0, motion::MEDIUM, motion::smooth_out, cx);
         } else {
             self.palette = Some(role);
             self.palette_shown = role;
@@ -208,21 +212,20 @@ impl SessionWindow {
         let (name, running) = {
             let s = state.read(cx);
             (
-                s.session(self.session).map(|s| s.name.clone()).unwrap_or_default(),
+                s.session(self.session)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default(),
                 s.is_running(self.session),
             )
         };
         let (seconds, errors, waiting) = {
             let live = self.live.read(cx);
             let count = |st: BlockState| live.blocks.values().filter(|b| b.state == Some(st)).count();
-            (
-                if running { live.seconds } else { 0.0 },
-                count(BlockState::Error),
-                count(BlockState::Waiting),
-            )
+            (if running { live.seconds } else { 0.0 }, count(BlockState::Error), count(BlockState::Waiting))
         };
         let (status, led) = ui::session_status(running, errors, waiting, &c);
-        self.start_label.set(if running { "STOP" } else { "START" }.into(), motion::QUICK, cx);
+        self.start_label
+            .set(if running { "STOP" } else { "START" }.into(), motion::QUICK, cx);
         self.start_mark.set(running, motion::FAST, cx);
         self.status.set(status.into(), motion::QUICK, cx);
         for (digit, ch) in self.counter.iter_mut().zip(format_counter(seconds).chars()) {
@@ -236,17 +239,20 @@ impl SessionWindow {
                 (vec![(*old, 1.0 - e), (running, e)], if running { e } else { 1.0 - e })
             }
         };
-        let mark = div().relative().size(px(8.)).children(marks.into_iter().map(|(square, e)| {
-            // Grows from a quarter of its size, as in the icon swap.
-            let size = 8.0 * (0.25 + 0.75 * e);
-            div()
-                .absolute()
-                .left(px((8.0 - size) / 2.0))
-                .top(px((8.0 - size) / 2.0))
-                .size(px(size))
-                .opacity(e)
-                .map(|d| if square { d.bg(white()) } else { d.rounded_full().bg(c.record) })
-        }));
+        let mark = div()
+            .relative()
+            .size(px(8.))
+            .children(marks.into_iter().map(|(square, e)| {
+                // Grows from a quarter of its size, as in the icon swap.
+                let size = 8.0 * (0.25 + 0.75 * e);
+                div()
+                    .absolute()
+                    .left(px((8.0 - size) / 2.0))
+                    .top(px((8.0 - size) / 2.0))
+                    .size(px(size))
+                    .opacity(e)
+                    .map(|d| if square { d.bg(white()) } else { d.rounded_full().bg(c.record) })
+            }));
         let start = transport_pill("start", fill, &c, theme.foreground)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_run(cx)))
@@ -286,29 +292,29 @@ impl SessionWindow {
                     .child(start)
                     .child(counter)
                     .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .child(Led::new(led))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child(motion::text_swap(&self.status)),
-                            ),
+                        h_flex().gap(px(6.)).child(Led::new(led)).child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(motion::text_swap(&self.status)),
+                        ),
                     )
                     .child(div().flex_1())
                     .when(running, |d| d.child(Hint::new("Connections are locked while the session runs")))
-                    .child(
-                        toggle("takes-toggle", Icon::new(Lucide::CassetteTape), self.takes_open, "Takes")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_takes(!this.takes_open, cx);
-                                cx.notify();
-                            })),
-                    )
+                    .child(toggle("takes-toggle", Icon::new(Lucide::CassetteTape), self.takes_open, "Takes").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.set_takes(!this.takes_open, cx);
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         toggle(
                             "inspector-toggle",
-                            Icon::new(if self.inspector_open { IconName::PanelRightClose } else { IconName::PanelRightOpen }),
+                            Icon::new(if self.inspector_open {
+                                IconName::PanelRightClose
+                            } else {
+                                IconName::PanelRightOpen
+                            }),
                             self.inspector_open,
                             "Inspector",
                         )
@@ -418,8 +424,8 @@ impl SessionWindow {
                             }),
                             k => k,
                         };
-                        let unsupported = matches!(kind, BlockKind::Application(_) | BlockKind::SystemAudio)
-                            && !caps.app_capture;
+                        let unsupported =
+                            matches!(kind, BlockKind::Application(_) | BlockKind::SystemAudio) && !caps.app_capture;
                         let name: SharedString = kind.title().into();
                         let desc: SharedString = if unsupported {
                             caps.reason.clone().unwrap_or_default().into()
@@ -437,9 +443,7 @@ impl SessionWindow {
                             .when(!unsupported, |d| {
                                 d.cursor_grab()
                                     .hover(|d| d.bg(theme.accent))
-                                    .on_drag(drag, move |d, _, _, cx| {
-                                        cx.new(|_| DragPreview(d.0.title().into()))
-                                    })
+                                    .on_drag(drag, move |d, _, _, cx| cx.new(|_| DragPreview(d.0.title().into())))
                                     .on_click(move |_, window, cx| {
                                         let kind = kind_click.clone();
                                         editor.update(cx, |e, cx| e.add_block(kind, None, window, cx));
@@ -515,10 +519,7 @@ impl SessionWindow {
                             Button::new("takes-more")
                                 .label(if self.takes_open { "Hide" } else { "Show all" })
                                 // The chevron turns over with the drawer.
-                                .icon(
-                                    Icon::new(IconName::ChevronUp)
-                                        .rotate(radians(std::f32::consts::PI * open)),
-                                )
+                                .icon(Icon::new(IconName::ChevronUp).rotate(radians(std::f32::consts::PI * open)))
                                 .small()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -618,7 +619,9 @@ impl Render for SessionWindow {
 pub fn open_session_window(session: SessionId, cx: &mut App) {
     let state = AppState::global(cx);
     if let Some(handle) = state.read(cx).windows.get(&session).copied()
-        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
     {
         return;
     }
@@ -635,11 +638,7 @@ pub fn open_session_window(session: SessionId, cx: &mut App) {
             // Centered in the transport bar.
             traffic_light_position: Some(point(px(14.), px((BAR_H - 14.) / 2.))),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1280.), px(800.)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
         window_min_size: Some(size(px(960.), px(600.))),
         ..base
     };

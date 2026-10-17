@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use ar_engine::BlockState;
 use ar_graph::{
-    BlockId, BlockKind, BlockRole, ChannelSel, DeviceRef, InputDeviceParams, OutputDeviceParams,
-    RecordChannels, RecordFormat, SessionId,
+    BlockId, BlockKind, BlockRole, ChannelSel, DeviceRef, InputDeviceParams, OutputDeviceParams, RecordChannels,
+    RecordFormat, SessionId,
 };
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -18,10 +18,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_picker::{AppPicker, SelectedApp};
-use crate::graphs::{self, ResponseGraph};
 use crate::components::{
     ChoiceButtons, Hint, InfoTip, LabeledValue, LevelBar, OptionRow, SectionTitle, Title, dialogs,
 };
+use crate::graphs::{self, ResponseGraph};
 use crate::help;
 use crate::live::{SessionLive, meter_pos};
 use crate::state::AppState;
@@ -82,11 +82,7 @@ fn ms(v: f32) -> String {
     format!("{v:.0} ms")
 }
 fn hz(v: f32) -> String {
-    if v >= 1000.0 {
-        format!("{:.2} kHz", v / 1000.0)
-    } else {
-        format!("{v:.0} Hz")
-    }
+    if v >= 1000.0 { format!("{:.2} kHz", v / 1000.0) } else { format!("{v:.0} Hz") }
 }
 fn ratio(v: f32) -> String {
     format!("{v:.1}:1")
@@ -160,7 +156,11 @@ impl Inspector {
                 .into_any_element(),
         ];
         if let Some(text) = graphs::reduction_text(kind, live.as_ref()) {
-            out.push(LabeledValue::new("Gain reduction", text).pt_1().into_any_element());
+            out.push(
+                LabeledValue::new("Gain reduction", text)
+                    .pt_1()
+                    .into_any_element(),
+            );
         }
         out
     }
@@ -183,7 +183,10 @@ impl Inspector {
         AppState::global(cx).update(cx, |s, cx| s.set_block_kind(session, id, kind, cx));
     }
 
-    #[expect(clippy::too_many_arguments, reason = "a slider is described by its label, help, range, step, value and setter")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a slider is described by its label, help, range, step, value and setter"
+    )]
     fn add_slider(
         &mut self,
         label: &str,
@@ -204,15 +207,16 @@ impl Inspector {
                 .default_value(value.clamp(min, max))
         });
         let index = self.sliders.len();
-        self.subs.push(cx.subscribe(&state, move |this, _, ev: &SliderEvent, cx| {
-            let SliderEvent::Change(v) = ev else { return };
-            let v = v.start();
-            if let Some(s) = this.sliders.get_mut(index) {
-                s.value = v;
-            }
-            let apply = apply.clone();
-            this.apply(move |k| apply(k, v), cx);
-        }));
+        self.subs
+            .push(cx.subscribe(&state, move |this, _, ev: &SliderEvent, cx| {
+                let SliderEvent::Change(v) = ev else { return };
+                let v = v.start();
+                if let Some(s) = this.sliders.get_mut(index) {
+                    s.value = v;
+                }
+                let apply = apply.clone();
+                this.apply(move |k| apply(k, v), cx);
+            }));
         self.sliders.push(ParamSlider {
             label: label.to_string().into(),
             help,
@@ -234,138 +238,290 @@ impl Inspector {
             cx.notify();
             return;
         };
-        if let Some(b) = block.and_then(|id| AppState::global(cx).read(cx).session(self.session)?.block(id).cloned()) {
+        if let Some(b) = block.and_then(|id| {
+            AppState::global(cx)
+                .read(cx)
+                .session(self.session)?
+                .block(id)
+                .cloned()
+        }) {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(ui::default_label(&b))
                     .default_value(b.name.clone().unwrap_or_default())
             });
             let (session, id) = (self.session, b.id);
-            self.subs.push(cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
-                if !matches!(ev, InputEvent::Change) {
-                    return;
-                }
-                let value = input.read(cx).value().trim().to_string();
-                AppState::global(cx).update(cx, |s, cx| {
-                    s.update_session(session, cx, |sess| {
-                        if let Some(b) = sess.block_mut(id) {
-                            b.name = (!value.is_empty()).then_some(value);
-                        }
+            self.subs
+                .push(cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
+                    if !matches!(ev, InputEvent::Change) {
+                        return;
+                    }
+                    let value = input.read(cx).value().trim().to_string();
+                    AppState::global(cx).update(cx, |s, cx| {
+                        s.update_session(session, cx, |sess| {
+                            if let Some(b) = sess.block_mut(id) {
+                                b.name = (!value.is_empty()).then_some(value);
+                            }
+                        });
                     });
-                });
-            }));
+                }));
             self.label = Some(input);
         }
         match kind {
             BlockKind::Application(_) => {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search applications"));
-                self.subs.push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        cx.notify();
-                    }
-                }));
+                self.subs
+                    .push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
+                        if matches!(ev, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    }));
                 self.app_query = Some(input);
             }
             BlockKind::Volume(p) => {
-                self.add_slider("Gain", help::VOLUME_GAIN, -60.0, 24.0, 0.5, p.gain_db, db, Rc::new(|k, v| {
-                    if let BlockKind::Volume(p) = k {
-                        p.gain_db = v;
-                    }
-                }), cx);
+                self.add_slider(
+                    "Gain",
+                    help::VOLUME_GAIN,
+                    -60.0,
+                    24.0,
+                    0.5,
+                    p.gain_db,
+                    db,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Volume(p) = k {
+                            p.gain_db = v;
+                        }
+                    }),
+                    cx,
+                );
             }
             BlockKind::Limiter(p) => {
-                self.add_slider("Threshold", help::LIMITER_THRESHOLD, -30.0, 0.0, 0.5, p.threshold_db, db, Rc::new(|k, v| {
-                    if let BlockKind::Limiter(p) = k {
-                        p.threshold_db = v;
-                    }
-                }), cx);
-                self.add_slider("Release", help::LIMITER_RELEASE, 1.0, 1000.0, 1.0, p.release_ms, ms, Rc::new(|k, v| {
-                    if let BlockKind::Limiter(p) = k {
-                        p.release_ms = v;
-                    }
-                }), cx);
-                self.add_slider("Ceiling", help::LIMITER_CEILING, -12.0, 0.0, 0.1, p.ceiling_db, db, Rc::new(|k, v| {
-                    if let BlockKind::Limiter(p) = k {
-                        p.ceiling_db = v;
-                    }
-                }), cx);
+                self.add_slider(
+                    "Threshold",
+                    help::LIMITER_THRESHOLD,
+                    -30.0,
+                    0.0,
+                    0.5,
+                    p.threshold_db,
+                    db,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Limiter(p) = k {
+                            p.threshold_db = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Release",
+                    help::LIMITER_RELEASE,
+                    1.0,
+                    1000.0,
+                    1.0,
+                    p.release_ms,
+                    ms,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Limiter(p) = k {
+                            p.release_ms = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Ceiling",
+                    help::LIMITER_CEILING,
+                    -12.0,
+                    0.0,
+                    0.1,
+                    p.ceiling_db,
+                    db,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Limiter(p) = k {
+                            p.ceiling_db = v;
+                        }
+                    }),
+                    cx,
+                );
             }
             BlockKind::Compressor(p) => {
-                self.add_slider("Threshold", help::COMP_THRESHOLD, -60.0, 0.0, 0.5, p.threshold_db, db, Rc::new(|k, v| {
-                    if let BlockKind::Compressor(p) = k {
-                        p.threshold_db = v;
-                    }
-                }), cx);
-                self.add_slider("Ratio", help::COMP_RATIO, 1.0, 20.0, 0.1, p.ratio, ratio, Rc::new(|k, v| {
-                    if let BlockKind::Compressor(p) = k {
-                        p.ratio = v;
-                    }
-                }), cx);
-                self.add_slider("Attack", help::COMP_ATTACK, 0.1, 200.0, 0.1, p.attack_ms, ms, Rc::new(|k, v| {
-                    if let BlockKind::Compressor(p) = k {
-                        p.attack_ms = v;
-                    }
-                }), cx);
-                self.add_slider("Release", help::COMP_RELEASE, 5.0, 2000.0, 1.0, p.release_ms, ms, Rc::new(|k, v| {
-                    if let BlockKind::Compressor(p) = k {
-                        p.release_ms = v;
-                    }
-                }), cx);
-                self.add_slider("Makeup gain", help::COMP_MAKEUP, 0.0, 24.0, 0.5, p.makeup_db, db, Rc::new(|k, v| {
-                    if let BlockKind::Compressor(p) = k {
-                        p.makeup_db = v;
-                    }
-                }), cx);
+                self.add_slider(
+                    "Threshold",
+                    help::COMP_THRESHOLD,
+                    -60.0,
+                    0.0,
+                    0.5,
+                    p.threshold_db,
+                    db,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Compressor(p) = k {
+                            p.threshold_db = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Ratio",
+                    help::COMP_RATIO,
+                    1.0,
+                    20.0,
+                    0.1,
+                    p.ratio,
+                    ratio,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Compressor(p) = k {
+                            p.ratio = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Attack",
+                    help::COMP_ATTACK,
+                    0.1,
+                    200.0,
+                    0.1,
+                    p.attack_ms,
+                    ms,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Compressor(p) = k {
+                            p.attack_ms = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Release",
+                    help::COMP_RELEASE,
+                    5.0,
+                    2000.0,
+                    1.0,
+                    p.release_ms,
+                    ms,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Compressor(p) = k {
+                            p.release_ms = v;
+                        }
+                    }),
+                    cx,
+                );
+                self.add_slider(
+                    "Makeup gain",
+                    help::COMP_MAKEUP,
+                    0.0,
+                    24.0,
+                    0.5,
+                    p.makeup_db,
+                    db,
+                    Rc::new(|k, v| {
+                        if let BlockKind::Compressor(p) = k {
+                            p.makeup_db = v;
+                        }
+                    }),
+                    cx,
+                );
             }
             BlockKind::Eq5(p) => {
                 let names = ["Low shelf", "Low mid", "Mid", "High mid", "High shelf"];
                 for (i, band) in p.bands.iter().enumerate() {
                     let n = names[i];
-                    self.add_slider(&format!("{n} · frequency"), help::eq_frequency(band.kind), 20.0, 20_000.0, 1.0, band.freq_hz, hz, Rc::new(move |k, v| {
-                        if let BlockKind::Eq5(p) = k {
-                            p.bands[i].freq_hz = v;
-                        }
-                    }), cx);
-                    self.add_slider(&format!("{n} · gain"), help::EQ_GAIN, -24.0, 24.0, 0.5, band.gain_db, db, Rc::new(move |k, v| {
-                        if let BlockKind::Eq5(p) = k {
-                            p.bands[i].gain_db = v;
-                        }
-                    }), cx);
-                    self.add_slider(&format!("{n} · Q"), help::eq_q(band.kind), 0.1, 10.0, 0.05, band.q, plain, Rc::new(move |k, v| {
-                        if let BlockKind::Eq5(p) = k {
-                            p.bands[i].q = v;
-                        }
-                    }), cx);
+                    self.add_slider(
+                        &format!("{n} · frequency"),
+                        help::eq_frequency(band.kind),
+                        20.0,
+                        20_000.0,
+                        1.0,
+                        band.freq_hz,
+                        hz,
+                        Rc::new(move |k, v| {
+                            if let BlockKind::Eq5(p) = k {
+                                p.bands[i].freq_hz = v;
+                            }
+                        }),
+                        cx,
+                    );
+                    self.add_slider(
+                        &format!("{n} · gain"),
+                        help::EQ_GAIN,
+                        -24.0,
+                        24.0,
+                        0.5,
+                        band.gain_db,
+                        db,
+                        Rc::new(move |k, v| {
+                            if let BlockKind::Eq5(p) = k {
+                                p.bands[i].gain_db = v;
+                            }
+                        }),
+                        cx,
+                    );
+                    self.add_slider(
+                        &format!("{n} · Q"),
+                        help::eq_q(band.kind),
+                        0.1,
+                        10.0,
+                        0.05,
+                        band.q,
+                        plain,
+                        Rc::new(move |k, v| {
+                            if let BlockKind::Eq5(p) = k {
+                                p.bands[i].q = v;
+                            }
+                        }),
+                        cx,
+                    );
                 }
             }
             BlockKind::SpeechDenoise(p) => {
-                self.add_slider("Strength", help::DENOISE_STRENGTH, 0.0, 1.0, 0.01, p.strength, percent, Rc::new(|k, v| {
-                    if let BlockKind::SpeechDenoise(p) = k {
-                        p.strength = v;
-                    }
-                }), cx);
+                self.add_slider(
+                    "Strength",
+                    help::DENOISE_STRENGTH,
+                    0.0,
+                    1.0,
+                    0.01,
+                    p.strength,
+                    percent,
+                    Rc::new(|k, v| {
+                        if let BlockKind::SpeechDenoise(p) = k {
+                            p.strength = v;
+                        }
+                    }),
+                    cx,
+                );
             }
             BlockKind::Recorder(p) => {
                 if let RecordFormat::Opus { bitrate_kbps } = p.format {
-                    self.add_slider("Bitrate", help::RECORDER_BITRATE, 16.0, 256.0, 8.0, f32::from(bitrate_kbps), kbps, Rc::new(|k, v| {
-                        if let BlockKind::Recorder(p) = k
-                            && let RecordFormat::Opus { bitrate_kbps } = &mut p.format
-                        {
-                            *bitrate_kbps = v as u16;
-                        }
-                    }), cx);
+                    self.add_slider(
+                        "Bitrate",
+                        help::RECORDER_BITRATE,
+                        16.0,
+                        256.0,
+                        8.0,
+                        f32::from(bitrate_kbps),
+                        kbps,
+                        Rc::new(|k, v| {
+                            if let BlockKind::Recorder(p) = k
+                                && let RecordFormat::Opus { bitrate_kbps } = &mut p.format
+                            {
+                                *bitrate_kbps = v as u16;
+                            }
+                        }),
+                        cx,
+                    );
                 }
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(p.name_template.clone()));
-                self.subs.push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        let value = input.read(cx).value().to_string();
-                        this.apply(move |k| {
-                            if let BlockKind::Recorder(p) = k {
-                                p.name_template = value;
-                            }
-                        }, cx);
-                    }
-                }));
+                self.subs
+                    .push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
+                        if matches!(ev, InputEvent::Change) {
+                            let value = input.read(cx).value().to_string();
+                            this.apply(
+                                move |k| {
+                                    if let BlockKind::Recorder(p) = k {
+                                        p.name_template = value;
+                                    }
+                                },
+                                cx,
+                            );
+                        }
+                    }));
                 self.template = Some(input);
             }
             _ => {}
@@ -431,12 +587,20 @@ impl Inspector {
                 let inputs = state.read(cx).inputs.clone();
                 out.extend(self.device_rows(&p.device, &inputs, true, block, p.channels, cx));
                 let channels = match &p.device {
-                    DeviceRef::Default => inputs.iter().filter(|d| d.is_default).map(|d| d.channels).next(),
+                    DeviceRef::Default => inputs
+                        .iter()
+                        .filter(|d| d.is_default)
+                        .map(|d| d.channels)
+                        .next(),
                     DeviceRef::Named { id, .. } => inputs.iter().filter(|d| &d.id == id).map(|d| d.channels).next(),
                 }
                 .unwrap_or(2);
                 if channels > 1 {
-                    out.push(section("Channels").help(help::INPUT_CHANNELS).into_any_element());
+                    out.push(
+                        section("Channels")
+                            .help(help::INPUT_CHANNELS)
+                            .into_any_element(),
+                    );
                     let mut opts: Vec<(String, ChannelSel)> = (0..channels / 2)
                         .map(|i| (format!("{}+{}", i * 2 + 1, i * 2 + 2), ChannelSel::Stereo { first: i * 2 }))
                         .collect();
@@ -448,7 +612,10 @@ impl Inspector {
                         opts.into_iter()
                             .fold(ChoiceButtons::new("ch"), |c, (label, sel)| c.option(label, sel == current))
                             .on_select(move |i, _, cx| {
-                                let params = InputDeviceParams { device: device.clone(), channels: values[*i] };
+                                let params = InputDeviceParams {
+                                    device: device.clone(),
+                                    channels: values[*i],
+                                };
                                 state.update(cx, |s, cx| {
                                     s.set_block_kind(session, block, BlockKind::InputDevice(params), cx);
                                 });
@@ -472,11 +639,14 @@ impl Inspector {
                         .checked(muted)
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
                             let checked = *checked;
-                            this.apply(move |k| {
-                                if let BlockKind::Volume(p) = k {
-                                    p.muted = checked;
-                                }
-                            }, cx);
+                            this.apply(
+                                move |k| {
+                                    if let BlockKind::Volume(p) = k {
+                                        p.muted = checked;
+                                    }
+                                },
+                                cx,
+                            );
                         }))
                         .into_any_element(),
                 );
@@ -499,7 +669,13 @@ impl Inspector {
                     );
                 }
                 if live.clipping() {
-                    out.push(div().text_sm().text_color(ui::error_color()).child("Clipping").into_any_element());
+                    out.push(
+                        div()
+                            .text_sm()
+                            .text_color(ui::error_color())
+                            .child("Clipping")
+                            .into_any_element(),
+                    );
                 }
             }
             BlockKind::Limiter(_) | BlockKind::Compressor(_) | BlockKind::Eq5(_) | BlockKind::SpeechDenoise(_) => {
@@ -523,19 +699,22 @@ impl Inspector {
                         .disabled(running)
                         .on_select(cx.listener(|this, i: &usize, window, cx| {
                             let f = FORMATS[*i].1;
-                            this.apply(move |k| {
-                                if let BlockKind::Recorder(p) = k {
-                                    p.format = match (f, p.format) {
-                                        (RecordFormat::Opus { .. }, RecordFormat::Opus { bitrate_kbps }) => {
-                                            RecordFormat::Opus { bitrate_kbps }
-                                        }
-                                        (RecordFormat::Opus { .. }, _) => RecordFormat::Opus {
-                                            bitrate_kbps: if p.channels == RecordChannels::Mono { 48 } else { 96 },
-                                        },
-                                        (f, _) => f,
-                                    };
-                                }
-                            }, cx);
+                            this.apply(
+                                move |k| {
+                                    if let BlockKind::Recorder(p) = k {
+                                        p.format = match (f, p.format) {
+                                            (RecordFormat::Opus { .. }, RecordFormat::Opus { bitrate_kbps }) => {
+                                                RecordFormat::Opus { bitrate_kbps }
+                                            }
+                                            (RecordFormat::Opus { .. }, _) => RecordFormat::Opus {
+                                                bitrate_kbps: if p.channels == RecordChannels::Mono { 48 } else { 96 },
+                                            },
+                                            (f, _) => f,
+                                        };
+                                    }
+                                },
+                                cx,
+                            );
                             // The bitrate slider appears or goes away.
                             let b = this.block;
                             this.set_block(b, window, cx);
@@ -543,7 +722,11 @@ impl Inspector {
                         .into_any_element(),
                 );
                 out.extend(self.render_sliders());
-                out.push(section("Channels").help(help::RECORDER_CHANNELS).into_any_element());
+                out.push(
+                    section("Channels")
+                        .help(help::RECORDER_CHANNELS)
+                        .into_any_element(),
+                );
                 let channels = [RecordChannels::Stereo, RecordChannels::Mono];
                 out.push(
                     ChoiceButtons::new("chan")
@@ -552,11 +735,14 @@ impl Inspector {
                         .disabled(running)
                         .on_select(cx.listener(move |this, i: &usize, _, cx| {
                             let c = channels[*i];
-                            this.apply(move |k| {
-                                if let BlockKind::Recorder(p) = k {
-                                    p.channels = c;
-                                }
-                            }, cx);
+                            this.apply(
+                                move |k| {
+                                    if let BlockKind::Recorder(p) = k {
+                                        p.channels = c;
+                                    }
+                                },
+                                cx,
+                            );
                         }))
                         .into_any_element(),
                 );
@@ -583,11 +769,14 @@ impl Inspector {
                                     cx.spawn(async move |this, cx| {
                                         if let Some(path) = chosen.await {
                                             let _ = this.update(cx, |this, cx| {
-                                                this.apply(move |k| {
-                                                    if let BlockKind::Recorder(p) = k {
-                                                        p.folder = Some(path);
-                                                    }
-                                                }, cx);
+                                                this.apply(
+                                                    move |k| {
+                                                        if let BlockKind::Recorder(p) = k {
+                                                            p.folder = Some(path);
+                                                        }
+                                                    },
+                                                    cx,
+                                                );
                                             });
                                         }
                                     })
@@ -602,18 +791,25 @@ impl Inspector {
                                     .ghost()
                                     .disabled(running)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.apply(|k| {
-                                            if let BlockKind::Recorder(p) = k {
-                                                p.folder = None;
-                                            }
-                                        }, cx);
+                                        this.apply(
+                                            |k| {
+                                                if let BlockKind::Recorder(p) = k {
+                                                    p.folder = None;
+                                                }
+                                            },
+                                            cx,
+                                        );
                                     })),
                             )
                         })
                         .into_any_element(),
                 );
                 if let Some(input) = &self.template {
-                    out.push(section("File name").help(help::RECORDER_FILE_NAME).into_any_element());
+                    out.push(
+                        section("File name")
+                            .help(help::RECORDER_FILE_NAME)
+                            .into_any_element(),
+                    );
                     out.push(Input::new(input).small().into_any_element());
                     out.push(
                         Hint::new("{session}, {date} and {time} are replaced when recording starts.")
@@ -640,7 +836,10 @@ impl Inspector {
             let state = state.clone();
             move |_: &mut Window, cx: &mut App| {
                 let kind = if input {
-                    BlockKind::InputDevice(InputDeviceParams { device: dev.clone(), channels })
+                    BlockKind::InputDevice(InputDeviceParams {
+                        device: dev.clone(),
+                        channels,
+                    })
                 } else {
                     BlockKind::OutputDevice(OutputDeviceParams { device: dev.clone() })
                 };
@@ -712,10 +911,11 @@ impl Render for Inspector {
             _ if running => ("Running", None),
             _ => ("Idle", ui::static_warning(&session, &block)),
         };
-        let permission = message.as_ref().is_some_and(|m| m.contains("permission") || m.contains("access"));
+        let permission = message
+            .as_ref()
+            .is_some_and(|m| m.contains("permission") || m.contains("access"));
         let mic = message.as_ref().is_some_and(|m| m.contains("Microphone"));
-        let processor =
-            block.kind.role() == BlockRole::Processor && !matches!(block.kind, BlockKind::Meter);
+        let processor = block.kind.role() == BlockRole::Processor && !matches!(block.kind, BlockKind::Meter);
         let session_id = self.session;
         let block_id = block.id;
         let enabled = block.enabled;
@@ -776,7 +976,8 @@ impl Render for Inspector {
                 )
             })
             .when_some(self.label.clone(), |d, input| {
-                d.child(section("Label").help(help::LABEL)).child(Input::new(&input).small())
+                d.child(section("Label").help(help::LABEL))
+                    .child(Input::new(&input).small())
             })
             .children(body);
         div()

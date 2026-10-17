@@ -9,8 +9,7 @@ mod telemetry;
 
 pub use ar_dsp::{AudioBuf, QUANTUM, SAMPLE_RATE};
 pub use endpoint::{
-    SinkReader, SinkShared, SinkWriter, SourceReader, SourceShared, SourceWriter, sink_endpoint,
-    source_endpoint,
+    SinkReader, SinkShared, SinkWriter, SourceReader, SourceShared, SourceWriter, sink_endpoint, source_endpoint,
 };
 pub use engine::{BlockRuntime, Engine, EngineHandle, RecorderFeed, encode_params};
 pub use resample::StreamResampler;

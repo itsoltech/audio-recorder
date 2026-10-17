@@ -45,7 +45,14 @@ pub fn install(cx: &mut App) {
         tracing::error!("loading theme: {e}");
         return;
     }
-    tracing::info!("themes: {:?}", registry.sorted_themes().iter().map(|t| t.name.clone()).collect::<Vec<_>>());
+    tracing::info!(
+        "themes: {:?}",
+        registry
+            .sorted_themes()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>()
+    );
     let dark = registry.themes().get("Console Dark").cloned();
     let light = registry.themes().get("Console Light").cloned();
     let theme = Theme::global_mut(cx);
@@ -82,7 +89,10 @@ fn hex(v: u32) -> Hsla {
     rgb(v).into()
 }
 
-#[expect(clippy::unreadable_literal, reason = "colors are RGB hex codes, as in the theme file")]
+#[expect(
+    clippy::unreadable_literal,
+    reason = "colors are RGB hex codes, as in the theme file"
+)]
 pub fn console(cx: &App) -> Console {
     if cx.theme().is_dark() {
         Console {

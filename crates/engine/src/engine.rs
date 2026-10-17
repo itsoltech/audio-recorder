@@ -4,10 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use ar_dsp::{
-    Bypass, Compressor, Denoise, Eq5, Limiter, MAX_PARAMS, ParamBank, ParamCodec, Processor,
-    Volume,
-};
+use ar_dsp::{Bypass, Compressor, Denoise, Eq5, Limiter, MAX_PARAMS, ParamBank, ParamCodec, Processor, Volume};
 use ar_graph::{BlockId, BlockKind, Session};
 use rtrb::Producer;
 
@@ -121,8 +118,7 @@ impl Engine {
         session_telemetry: Arc<SessionTelemetry>,
     ) -> Self {
         let order = session.topo_order();
-        let index: HashMap<BlockId, usize> =
-            order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let index: HashMap<BlockId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         let nodes: Vec<Node> = order
             .iter()
             .map(|id| Node {
@@ -182,9 +178,7 @@ impl Engine {
             node.telemetry.record_levels(&self.scratch.levels());
             self.bufs[i].copy_from(&self.scratch);
         }
-        self.session
-            .frames
-            .fetch_add(QUANTUM as u64, Ordering::Relaxed);
+        self.session.frames.fetch_add(QUANTUM as u64, Ordering::Relaxed);
     }
 
     /// Starts the real-time thread.
@@ -193,10 +187,7 @@ impl Engine {
         let stop_flag = stop.clone();
         let session = self.session.clone();
         for node in &self.nodes {
-            if matches!(
-                node.runtime,
-                BlockRuntime::Processor { .. } | BlockRuntime::Meter
-            ) {
+            if matches!(node.runtime, BlockRuntime::Processor { .. } | BlockRuntime::Meter) {
                 node.telemetry.set_state(BlockState::Running, None);
             }
         }
@@ -205,12 +196,9 @@ impl Engine {
         let join = std::thread::Builder::new()
             .name(format!("ar-session {}", self.name))
             .spawn(move || {
-                let _rt = audio_thread_priority::promote_current_thread_to_real_time(
-                    QUANTUM as u32,
-                    SAMPLE_RATE,
-                )
-                .map_err(|e| tracing::warn!("real-time priority unavailable: {e}"))
-                .ok();
+                let _rt = audio_thread_priority::promote_current_thread_to_real_time(QUANTUM as u32, SAMPLE_RATE)
+                    .map_err(|e| tracing::warn!("real-time priority unavailable: {e}"))
+                    .ok();
                 self.run(&stop_flag);
                 self.session.running.store(false, Ordering::Relaxed);
                 // Dropping `self` here closes recorder feeds, which tells the
@@ -234,7 +222,10 @@ impl Engine {
             if due > done + (u64::from(SAMPLE_RATE) * 2 / QUANTUM as u64) {
                 // More than 2 s behind (system sleep or a stall): skip ahead
                 // instead of bursting minutes of audio.
-                tracing::warn!("session thread {} s behind; skipping", (due - done) * QUANTUM as u64 / u64::from(SAMPLE_RATE));
+                tracing::warn!(
+                    "session thread {} s behind; skipping",
+                    (due - done) * QUANTUM as u64 / u64::from(SAMPLE_RATE)
+                );
                 self.session.late_wakeups.fetch_add(1, Ordering::Relaxed);
                 done = due;
             }

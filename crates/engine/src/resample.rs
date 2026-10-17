@@ -1,8 +1,5 @@
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{
-    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
-    WindowFunction,
-};
+use rubato::{Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction};
 
 /// Interleaved stereo resampler for device streams. Accepts any number of
 /// frames per call and produces whatever output is ready. Allocates only at

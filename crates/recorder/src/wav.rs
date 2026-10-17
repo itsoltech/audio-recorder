@@ -1,5 +1,5 @@
-use std::io::{self, BufWriter, Write};
 use std::fs::File;
+use std::io::{self, BufWriter, Write};
 
 use crate::{Encoder, patch};
 

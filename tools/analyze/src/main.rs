@@ -30,10 +30,7 @@ fn main() -> Result<()> {
             let ch: usize = flag(&args, "--channel", "0").parse()?;
             let freq: f32 = flag(&args, "--freq", "1000").parse()?;
             let r = continuity(&audio[ch], sr, freq);
-            println!(
-                "duration: {:.3} s",
-                r.samples as f64 / f64::from(sr)
-            );
+            println!("duration: {:.3} s", r.samples as f64 / f64::from(sr));
             println!("discontinuities: {}", r.discontinuities.len());
             for p in r.discontinuities.iter().take(50) {
                 println!("  at {:.4} s", *p as f64 / f64::from(sr));

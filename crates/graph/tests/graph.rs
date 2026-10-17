@@ -1,6 +1,6 @@
 use ar_graph::{
-    ApplicationParams, BlockKind, BlockRole, Eq5Params, GraphError, LoadError, RecorderParams, SCHEMA_VERSION,
-    Session, VolumeParams,
+    ApplicationParams, BlockKind, BlockRole, Eq5Params, GraphError, LoadError, RecorderParams, SCHEMA_VERSION, Session,
+    VolumeParams,
 };
 use proptest::prelude::*;
 
@@ -17,10 +17,7 @@ fn session_with(kinds: &[BlockKind]) -> (Session, Vec<ar_graph::BlockId>) {
 fn roles_follow_block_kind() {
     assert_eq!(BlockKind::SystemAudio.role(), BlockRole::Source);
     assert_eq!(BlockKind::Meter.role(), BlockRole::Processor);
-    assert_eq!(
-        BlockKind::Recorder(RecorderParams::default()).role(),
-        BlockRole::Sink
-    );
+    assert_eq!(BlockKind::Recorder(RecorderParams::default()).role(), BlockRole::Sink);
 }
 
 #[test]
@@ -57,10 +54,7 @@ fn rejects_connection_into_source() {
 
 #[test]
 fn rejects_connection_from_sink() {
-    let (mut s, ids) = session_with(&[
-        BlockKind::Recorder(RecorderParams::default()),
-        BlockKind::Meter,
-    ]);
+    let (mut s, ids) = session_with(&[BlockKind::Recorder(RecorderParams::default()), BlockKind::Meter]);
     assert_eq!(s.connect(ids[0], ids[1]), Err(GraphError::FromSink));
 }
 
@@ -120,14 +114,8 @@ fn roundtrip_schema_v1() {
 
 #[test]
 fn refuses_newer_schema() {
-    let json = format!(
-        r#"{{"schema_version": {}, "id": "00000000-0000-0000-0000-000000000000"}}"#,
-        SCHEMA_VERSION + 1
-    );
-    assert!(matches!(
-        Session::from_json(&json),
-        Err(LoadError::NewerSchema(_))
-    ));
+    let json = format!(r#"{{"schema_version": {}, "id": "00000000-0000-0000-0000-000000000000"}}"#, SCHEMA_VERSION + 1);
+    assert!(matches!(Session::from_json(&json), Err(LoadError::NewerSchema(_))));
 }
 
 #[test]

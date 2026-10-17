@@ -42,7 +42,9 @@ pub fn arrange(
         column.insert(id, c);
     }
     let terminal = |id: &BlockId| {
-        session.block(*id).is_some_and(|b| b.kind.role() != BlockRole::Source)
+        session
+            .block(*id)
+            .is_some_and(|b| b.kind.role() != BlockRole::Source)
             && session.outputs_of(*id).is_empty()
     };
     let last = column
@@ -89,18 +91,22 @@ pub fn arrange(
     // Sources are stacked; every later column follows its inputs.
     let mut top: HashMap<BlockId, f32> = HashMap::new();
     for (c, col) in columns.iter().enumerate() {
-        let heights: Vec<f32> = col.iter().map(|id| session.block(*id).map_or(0.0, &height)).collect();
+        let heights: Vec<f32> = col
+            .iter()
+            .map(|id| session.block(*id).map_or(0.0, &height))
+            .collect();
         let mut stacked = 0.0;
         let wanted: Vec<f32> = col
             .iter()
             .zip(&heights)
             .map(|(id, h)| {
-                let from: Vec<f32> = session.inputs_of(*id).iter().filter_map(|i| top.get(i).copied()).collect();
-                let wanted = if c == 0 || from.is_empty() {
-                    stacked
-                } else {
-                    from.iter().sum::<f32>() / from.len() as f32
-                };
+                let from: Vec<f32> = session
+                    .inputs_of(*id)
+                    .iter()
+                    .filter_map(|i| top.get(i).copied())
+                    .collect();
+                let wanted =
+                    if c == 0 || from.is_empty() { stacked } else { from.iter().sum::<f32>() / from.len() as f32 };
                 stacked += h + grid.gap;
                 wanted
             })
@@ -128,7 +134,9 @@ pub fn arrange(
 fn spread(wanted: &[f32], heights: &[f32], grid: &Grid) -> Vec<f32> {
     let mut y: Vec<f32> = Vec::with_capacity(wanted.len());
     for (i, w) in wanted.iter().enumerate() {
-        let floor = y.last().map_or(f32::NEG_INFINITY, |p| p + heights[i - 1] + grid.gap);
+        let floor = y
+            .last()
+            .map_or(f32::NEG_INFINITY, |p| p + heights[i - 1] + grid.gap);
         y.push(w.max(floor));
     }
     if !y.is_empty() {
@@ -153,7 +161,10 @@ fn rows(columns: &[Vec<BlockId>]) -> HashMap<BlockId, f32> {
 /// without neighbours keep their row.
 fn reorder(col: &mut [BlockId], row: &HashMap<BlockId, f32>, neighbours: impl Fn(BlockId) -> Vec<BlockId>) {
     let key = |id: &BlockId| {
-        let rows: Vec<f32> = neighbours(*id).iter().filter_map(|n| row.get(n).copied()).collect();
+        let rows: Vec<f32> = neighbours(*id)
+            .iter()
+            .filter_map(|n| row.get(n).copied())
+            .collect();
         if rows.is_empty() {
             row.get(id).copied().unwrap_or(0.0)
         } else {

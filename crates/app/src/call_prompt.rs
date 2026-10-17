@@ -46,9 +46,9 @@ fn sessions_with(app: &AppRef, cx: &App) -> Vec<(SessionId, String)> {
         .iter()
         .filter(|s| !state.is_running(s.id))
         .filter(|s| {
-            s.blocks.iter().any(|b| {
-                matches!(&b.kind, BlockKind::Application(p) if p.app.as_ref().is_some_and(|a| app_key(a) == key))
-            })
+            s.blocks.iter().any(
+                |b| matches!(&b.kind, BlockKind::Application(p) if p.app.as_ref().is_some_and(|a| app_key(a) == key)),
+            )
         })
         .map(|s| (s.id, s.name.clone()))
         .take(3)
@@ -76,7 +76,10 @@ pub fn microphone_changed(started: Vec<AppRef>, stopped: &[String], cx: &mut App
             if !state.is_running(session) {
                 continue;
             }
-            let name = state.session(session).map(|s| s.name.clone()).unwrap_or_default();
+            let name = state
+                .session(session)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
             open(app, Prompt::Stop { session, name }, cx);
         }
     }
@@ -133,7 +136,9 @@ fn open(app: AppRef, prompt: Prompt, cx: &mut App) {
     match cx.open_window(options, |_, cx| cx.new(|cx| CallPrompt::new(app, prompt, cx))) {
         Ok(handle) => {
             let _ = handle.update(cx, |_, window, _| remove_system_shadow(window));
-            cx.global_mut::<CallPrompts>().windows.insert(key, handle.into());
+            cx.global_mut::<CallPrompts>()
+                .windows
+                .insert(key, handle.into());
         }
         Err(e) => tracing::warn!("call suggestion window: {e}"),
     }
@@ -186,7 +191,9 @@ impl CallPrompt {
     }
 
     fn dismiss(&self, window: &mut Window, cx: &mut App) {
-        cx.global_mut::<CallPrompts>().windows.remove(&app_key(&self.app));
+        cx.global_mut::<CallPrompts>()
+            .windows
+            .remove(&app_key(&self.app));
         window.remove_window();
     }
 }
@@ -208,17 +215,20 @@ impl Render for CallPrompt {
             }
             Prompt::Stop { session, .. } => (
                 "REC".to_string(),
-                format_counter(state.runtimes.get(session).map_or(0.0, super::runtime::SessionRuntime::seconds)),
+                format_counter(
+                    state
+                        .runtimes
+                        .get(session)
+                        .map_or(0.0, super::runtime::SessionRuntime::seconds),
+                ),
             ),
         };
         let led = if calling {
             Led::new(c.record)
                 .size(px(8.))
-                .with_animation(
-                    "call-led",
-                    Animation::new(Duration::from_millis(1600)).repeat(),
-                    |d, t| d.opacity(1.0 - 0.65 * motion::in_out(1.0 - (2.0 * t - 1.0).abs())),
-                )
+                .with_animation("call-led", Animation::new(Duration::from_millis(1600)).repeat(), |d, t| {
+                    d.opacity(1.0 - 0.65 * motion::in_out(1.0 - (2.0 * t - 1.0).abs()))
+                })
                 .into_any_element()
         } else {
             Led::new(muted.opacity(0.6)).size(px(8.)).into_any_element()
@@ -277,15 +287,13 @@ impl Render for CallPrompt {
                             h_flex()
                                 .pt(px(8.))
                                 .gap(px(14.))
-                                .child(
-                                    transport_button("start", "Start recording", false, &c, fg).on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            AppState::global(cx).update(cx, |s, cx| s.start_session(id, cx));
-                                            cx.global_mut::<CallPrompts>().started.insert(id, app.clone());
-                                            this.dismiss(window, cx);
-                                        },
-                                    )),
-                                )
+                                .child(transport_button("start", "Start recording", false, &c, fg).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        AppState::global(cx).update(cx, |s, cx| s.start_session(id, cx));
+                                        cx.global_mut::<CallPrompts>().started.insert(id, app.clone());
+                                        this.dismiss(window, cx);
+                                    }),
+                                ))
                                 .child(
                                     text_button("later", "Not now", muted, fg)
                                         .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),

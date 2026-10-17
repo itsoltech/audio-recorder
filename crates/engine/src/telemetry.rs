@@ -58,8 +58,10 @@ impl BlockTelemetry {
 
     pub fn record_dynamics(&self, level: f32, reduction_db: f32) {
         // Both are non-negative, so the bit patterns order like the values.
-        self.dyn_level.fetch_max(level.max(0.0).to_bits(), Ordering::Relaxed);
-        self.dyn_reduction.fetch_max(reduction_db.max(0.0).to_bits(), Ordering::Relaxed);
+        self.dyn_level
+            .fetch_max(level.max(0.0).to_bits(), Ordering::Relaxed);
+        self.dyn_reduction
+            .fetch_max(reduction_db.max(0.0).to_bits(), Ordering::Relaxed);
     }
 
     /// Detector level and gain reduction since the last call.

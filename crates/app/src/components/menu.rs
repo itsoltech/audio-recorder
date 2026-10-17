@@ -116,7 +116,9 @@ impl ConsoleMenu {
     /// Moves the highlight to the next enabled entry in `step` direction.
     fn step(&mut self, step: isize, cx: &mut Context<Self>) {
         let n = self.lines.len() as isize;
-        let mut ix = self.selected.map_or(if step > 0 { -1 } else { n }, |i| i as isize);
+        let mut ix = self
+            .selected
+            .map_or(if step > 0 { -1 } else { n }, |i| i as isize);
         for _ in 0..n {
             ix = (ix + step).rem_euclid(n);
             if self.enabled(ix as usize) {
@@ -164,7 +166,12 @@ impl Render for ConsoleMenu {
             .iter()
             .enumerate()
             .map(|(ix, line)| match line {
-                Line::Separator => div().h(px(1.)).mx(px(4.)).my(px(3.)).bg(c.module_line).into_any_element(),
+                Line::Separator => div()
+                    .h(px(1.))
+                    .mx(px(4.))
+                    .my(px(3.))
+                    .bg(c.module_line)
+                    .into_any_element(),
                 Line::Entry(e) => {
                     let on = self.selected == Some(ix) && !e.disabled;
                     let tone = if e.disabled {
@@ -209,7 +216,13 @@ impl Render for ConsoleMenu {
                             )
                         })
                         .child(e.icon.clone().small().text_color(icon_tone))
-                        .child(div().flex_1().text_sm().font_weight(FontWeight::MEDIUM).child(e.label.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(e.label.clone()),
+                        )
                         .when_some(e.key, |d, (_, cap)| {
                             d.child(
                                 div()

@@ -56,19 +56,11 @@ impl Processor for Compressor {
         let [l, r] = &mut buf.ch;
         for (a, b) in l.iter_mut().zip(r.iter_mut()) {
             let sq = f32::midpoint(*a * *a, *b * *b);
-            let coef = if sq > self.env_sq {
-                self.attack
-            } else {
-                self.release
-            };
+            let coef = if sq > self.env_sq { self.attack } else { self.release };
             self.env_sq += (sq - self.env_sq) * coef;
             let level_db = 0.5 * lin_to_db(self.env_sq.max(1e-12));
             let over = level_db - self.threshold_db;
-            let gain_db = if over > 0.0 {
-                over / self.ratio - over
-            } else {
-                0.0
-            };
+            let gain_db = if over > 0.0 { over / self.ratio - over } else { 0.0 };
             self.makeup += (self.makeup_target - self.makeup) * self.smooth;
             let g = db_to_lin(gain_db) * self.makeup;
             *a *= g;

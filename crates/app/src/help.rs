@@ -66,8 +66,7 @@ pub const GRAPH_EQ: &str = "Gain at each frequency, from 20 Hz on the left to 20
 
 pub const LABEL: &str = "Name written on the module, for example Mic or Kasia. Leave it empty to use the default.";
 
-pub const VOLUME_GAIN: &str =
-    "Level change. -6 dB halves the amplitude; about -10 dB sounds half as loud.";
+pub const VOLUME_GAIN: &str = "Level change. -6 dB halves the amplitude; about -10 dB sounds half as loud.";
 
 pub const LIMITER_THRESHOLD: &str = "How much the sound is raised before limiting: Ceiling minus Threshold. Equal to Ceiling: no change, only peaks are held back. Lower: louder and more compressed.";
 pub const LIMITER_RELEASE: &str = "How fast the level recovers after a peak was turned down. 50-200 ms sounds natural. Shorter is louder but distorts bass below about 20 ms; longer is smoother.";
@@ -77,7 +76,8 @@ pub const COMP_THRESHOLD: &str = "Average level above which the sound is turned 
 pub const COMP_RATIO: &str = "How strongly the level above the threshold is reduced: at 4:1, 4 dB over the threshold comes out as 1 dB. 2:1 is gentle, 3:1-4:1 suits speech, 10:1 and more acts almost like a limiter.";
 pub const COMP_ATTACK: &str = "How fast it reacts when the level goes over the threshold. 1-5 ms catches everything but can flatten speech; 10-30 ms lets the start of words and drum hits through.";
 pub const COMP_RELEASE: &str = "How fast it stops turning down once the level drops. Under 50 ms can flutter; very long values keep the quiet parts after loud ones turned down. 100-300 ms suits speech.";
-pub const COMP_MAKEUP: &str = "Compression lowers the loud parts, so the result is quieter. Makeup gain raises everything back up.";
+pub const COMP_MAKEUP: &str =
+    "Compression lowers the loud parts, so the result is quieter. Makeup gain raises everything back up.";
 
 pub const EQ_GAIN: &str = "How much the band raises (+) or lowers (-) its range. 0 dB turns the band off.";
 
@@ -91,18 +91,25 @@ pub fn eq_frequency(kind: EqBandKind) -> &'static str {
 
 pub fn eq_q(kind: EqBandKind) -> &'static str {
     match kind {
-        EqBandKind::Peak => "Width of the range: 0.5-1 is wide and gentle, 5-10 is narrow, for removing a single tone such as hum.",
+        EqBandKind::Peak => {
+            "Width of the range: 0.5-1 is wide and gentle, 5-10 is narrow, for removing a single tone such as hum."
+        }
         _ => "Steepness of the transition. 0.707 is smooth; higher values add a bump near the frequency.",
     }
 }
 
 pub const DENOISE_STRENGTH: &str = "Mix of the denoised and the original sound. 100% removes the most noise; lower it to 60-80% if the voice sounds metallic or underwater.";
 
-pub const INPUT_CHANNELS: &str = "Which inputs of the device to use: a stereo pair, or one input in mono, sent to both sides.";
-pub const METER_LEVELS: &str = "Peak is the highest sample; red means clipping. RMS is the average level, close to how loud it sounds.";
+pub const INPUT_CHANNELS: &str =
+    "Which inputs of the device to use: a stereo pair, or one input in mono, sent to both sides.";
+pub const METER_LEVELS: &str =
+    "Peak is the highest sample; red means clipping. RMS is the average level, close to how loud it sounds.";
 
 pub const RECORDER_FORMAT: &str = "WAV is uncompressed and opens everywhere. FLAC is lossless at about half the size. Opus is lossy and much smaller, good for speech. 24-bit leaves more room for later editing; 16-bit is CD quality.";
-pub const RECORDER_BITRATE: &str = "Opus data rate. 32-64 kbps is enough for speech in mono, 96-128 kbps for music in stereo.";
-pub const RECORDER_CHANNELS: &str = "Mono mixes left and right into one channel and halves the file size; enough for a single voice.";
+pub const RECORDER_BITRATE: &str =
+    "Opus data rate. 32-64 kbps is enough for speech in mono, 96-128 kbps for music in stereo.";
+pub const RECORDER_CHANNELS: &str =
+    "Mono mixes left and right into one channel and halves the file size; enough for a single voice.";
 pub const RECORDER_FOLDER: &str = "Where files are saved. Use default follows the folder chosen in Settings.";
-pub const RECORDER_FILE_NAME: &str = "Name of the file without extension. A number is added when a file with that name exists.";
+pub const RECORDER_FILE_NAME: &str =
+    "Name of the file without extension. A number is added when a file with that name exists.";

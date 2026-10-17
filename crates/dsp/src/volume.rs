@@ -19,11 +19,7 @@ impl Volume {
     }
 
     fn target(p: VolumeParams) -> f32 {
-        if p.muted {
-            0.0
-        } else {
-            db_to_lin(p.gain_db.clamp(VolumeParams::MIN_DB, VolumeParams::MAX_DB))
-        }
+        if p.muted { 0.0 } else { db_to_lin(p.gain_db.clamp(VolumeParams::MIN_DB, VolumeParams::MAX_DB)) }
     }
 }
 

@@ -6,9 +6,7 @@ use anyhow::{Context, Result, bail};
 /// Reads an audio file as planar f32 channels. WAV is read directly; other
 /// formats are converted with `ffmpeg` (a development-time dependency).
 pub fn read_audio(path: &Path) -> Result<(Vec<Vec<f32>>, u32)> {
-    let is_wav = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+    let is_wav = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"));
     if is_wav {
         return read_wav(path);
     }
@@ -29,8 +27,7 @@ pub fn read_audio(path: &Path) -> Result<(Vec<Vec<f32>>, u32)> {
 }
 
 fn read_wav(path: &Path) -> Result<(Vec<Vec<f32>>, u32)> {
-    let mut reader = hound::WavReader::open(path)
-        .with_context(|| format!("opening {}", path.display()))?;
+    let mut reader = hound::WavReader::open(path).with_context(|| format!("opening {}", path.display()))?;
     let spec = reader.spec();
     let channels = spec.channels as usize;
     let interleaved: Vec<f32> = match spec.sample_format {

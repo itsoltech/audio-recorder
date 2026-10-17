@@ -72,9 +72,7 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
     let endpoint = |b: &Block| Endpoint {
         // A recorder nobody named is known by its format.
         label: match &b.kind {
-            BlockKind::Recorder(p) if b.name.as_deref().is_none_or(|n| n.trim().is_empty()) => {
-                p.format.label().clone()
-            }
+            BlockKind::Recorder(p) if b.name.as_deref().is_none_or(|n| n.trim().is_empty()) => p.format.label().clone(),
             _ => ui::block_label(b),
         },
         app_icon: ui::app_icon(b, cx),
@@ -82,7 +80,12 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
         recorder: matches!(b.kind, BlockKind::Recorder(_)),
     };
     let with_role = |role: BlockRole| -> Vec<Endpoint> {
-        session.blocks.iter().filter(|b| b.kind.role() == role).map(endpoint).collect()
+        session
+            .blocks
+            .iter()
+            .filter(|b| b.kind.role() == role)
+            .map(endpoint)
+            .collect()
     };
     let takes = state.library.items.iter().filter(|r| r.session_id == id);
     Some(Card {
@@ -104,15 +107,19 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
 fn when(t: OffsetDateTime, offset: UtcOffset) -> String {
     let now = OffsetDateTime::now_utc().to_offset(offset);
     let t = t.to_offset(offset);
-    let time = t.format(format_description!("[hour]:[minute]")).unwrap_or_default();
+    let time = t
+        .format(format_description!("[hour]:[minute]"))
+        .unwrap_or_default();
     if t.date() == now.date() {
         format!("today, {time}")
     } else if now.date().previous_day() == Some(t.date()) {
         format!("yesterday, {time}")
     } else if t.year() == now.year() {
-        t.format(format_description!("[day padding:none] [month repr:short]")).unwrap_or_default()
+        t.format(format_description!("[day padding:none] [month repr:short]"))
+            .unwrap_or_default()
     } else {
-        t.format(format_description!("[day padding:none] [month repr:short] [year]")).unwrap_or_default()
+        t.format(format_description!("[day padding:none] [month repr:short] [year]"))
+            .unwrap_or_default()
     }
 }
 
@@ -196,7 +203,11 @@ impl SessionsWindow {
     }
 
     fn rename(id: SessionId, window: &mut Window, cx: &mut App) {
-        let name = AppState::global(cx).read(cx).session(id).map(|s| s.name.clone()).unwrap_or_default();
+        let name = AppState::global(cx)
+            .read(cx)
+            .session(id)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
         dialogs::rename(window, cx, "Rename session", name, move |name, _, cx| {
             AppState::global(cx).update(cx, |s, cx| s.rename_session(id, &name, cx));
         });
@@ -239,21 +250,26 @@ impl SessionsWindow {
                         .flex_1()
                         .truncate(),
                 )
-                .child(Button::new("folder").label("Choose…").small().on_click(|_, _, cx| {
-                    let chosen = dialogs::pick_folder(cx);
-                    cx.spawn(async move |cx| {
-                        if let Some(p) = chosen.await {
-                            cx.update(|cx| {
-                                AppState::global(cx).update(cx, |s, cx| {
-                                    s.settings.recordings_folder = p;
-                                    s.save_settings(cx);
-                                });
-                                cx.refresh_windows();
-                            });
-                        }
-                    })
-                    .detach();
-                }));
+                .child(
+                    Button::new("folder")
+                        .label("Choose…")
+                        .small()
+                        .on_click(|_, _, cx| {
+                            let chosen = dialogs::pick_folder(cx);
+                            cx.spawn(async move |cx| {
+                                if let Some(p) = chosen.await {
+                                    cx.update(|cx| {
+                                        AppState::global(cx).update(cx, |s, cx| {
+                                            s.settings.recordings_folder = p;
+                                            s.save_settings(cx);
+                                        });
+                                        cx.refresh_windows();
+                                    });
+                                }
+                            })
+                            .detach();
+                        }),
+                );
             let formats = FORMATS
                 .iter()
                 .fold(ChoiceButtons::new("dfmt"), |c, (label, f)| c.option(*label, settings.default_format == *f))
@@ -280,7 +296,11 @@ impl SessionsWindow {
                 Form::vertical()
                     .gap_3()
                     .child(Field::new().label("Takes folder").child(folder))
-                    .child(Field::new().label("Default format for new recorders").child(formats))
+                    .child(
+                        Field::new()
+                            .label("Default format for new recorders")
+                            .child(formats),
+                    )
                     .child(Field::new().label("Appearance").child(themes))
                     .child(
                         Field::new().label("Calls").child(
@@ -402,14 +422,24 @@ impl SessionsWindow {
                     .flex_1()
                     .min_w_0()
                     .gap(px(8.))
-                    .child(h_flex().min_w_0().child(theme::tape(card.name, false, &c).min_w_0().max_w(px(300.))))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .child(theme::tape(card.name, false, &c).min_w_0().max_w(px(300.))),
+                    )
                     .child(chain(&card.sources, &card.outputs, muted, &c).text_color(theme.foreground.opacity(0.85))),
             )
             .child(side.flex_none())
             .child(
-                transport_button(("run", key), if card.running { "Stop" } else { "Start" }, card.running, &c, theme.foreground)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| toggle_run(id, cx)),
+                transport_button(
+                    ("run", key),
+                    if card.running { "Stop" } else { "Start" },
+                    card.running,
+                    &c,
+                    theme.foreground,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| toggle_run(id, cx)),
             )
             .child(
                 icon_key(("more", key), IconName::Ellipsis, cx)
@@ -430,14 +460,12 @@ impl SessionsWindow {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let muted = theme.muted_foreground;
-        let example = [
-            Endpoint {
-                label: "Mic".into(),
-                app_icon: None,
-                icon: IconName::Mic.into(),
-                recorder: false,
-            },
-        ];
+        let example = [Endpoint {
+            label: "Mic".into(),
+            app_icon: None,
+            icon: IconName::Mic.into(),
+            recorder: false,
+        }];
         let take = [Endpoint {
             label: "WAV 24-bit".into(),
             app_icon: None,
@@ -538,17 +566,17 @@ impl Render for SessionsWindow {
         let c = theme::console(cx);
         let (ids, errors) = {
             let s = AppState::global(cx).read(cx);
-            (
-                s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
-                s.load_errors.clone(),
-            )
+            (s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), s.load_errors.clone())
         };
         let cards: Vec<Card> = ids.iter().filter_map(|id| card(*id, cx)).collect();
         let bar = Self::render_bar(&cards, cx).into_any_element();
         let body = if cards.is_empty() {
             Self::render_empty(cx).into_any_element()
         } else {
-            let rows: Vec<AnyElement> = cards.into_iter().map(|card| Self::render_card(card, cx)).collect();
+            let rows: Vec<AnyElement> = cards
+                .into_iter()
+                .map(|card| Self::render_card(card, cx))
+                .collect();
             v_flex()
                 .id("sessions")
                 .flex_1()
@@ -581,7 +609,11 @@ impl Render for SessionsWindow {
                                 .text_color(c.record)
                                 .child("Some session files could not be opened:"),
                         )
-                        .children(errors.into_iter().map(|e| div().text_color(theme.muted_foreground).child(e))),
+                        .children(
+                            errors
+                                .into_iter()
+                                .map(|e| div().text_color(theme.muted_foreground).child(e)),
+                        ),
                 )
             })
             .children(self.menu.as_ref().map(|(m, at, _)| menu::overlay(m, *at)))

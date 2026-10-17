@@ -82,9 +82,7 @@ impl RenderOnce for Waveform {
                 d.cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                         let Some(b) = bounds_cell.get() else { return };
-                        let frac = (f32::from(ev.position.x - b.origin.x)
-                            / f32::from(b.size.width))
-                        .clamp(0.0, 1.0);
+                        let frac = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width)).clamp(0.0, 1.0);
                         f(frac, window, cx);
                     })
             })
@@ -103,7 +101,10 @@ impl RenderOnce for Waveform {
     }
 }
 
-#[expect(clippy::many_single_char_names, reason = "x, w and h of the drawing, a and b of a peak")]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "x, w and h of the drawing, a and b of a peak"
+)]
 fn paint(
     peaks: &[(f32, f32)],
     progress: Option<f32>,
@@ -117,13 +118,7 @@ fn paint(
     let mid = f32::from(bounds.origin.y) + h / 2.0;
     let cols = (w / 2.0) as usize;
     if peaks.is_empty() {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.origin.x, px(mid)),
-                size(bounds.size.width, px(1.)),
-            ),
-            color,
-        ));
+        window.paint_quad(fill(Bounds::new(point(bounds.origin.x, px(mid)), size(bounds.size.width, px(1.))), color));
     } else {
         for c in 0..cols {
             let a = c * peaks.len() / cols.max(1);
@@ -138,10 +133,7 @@ fn paint(
             let x = f32::from(bounds.origin.x) + c as f32 * 2.0;
             let played = progress.is_some_and(|p| (c as f32 / cols as f32) < p);
             window.paint_quad(fill(
-                Bounds::new(
-                    point(px(x), px(top)),
-                    size(px(1.5), px((bottom - top).max(1.0))),
-                ),
+                Bounds::new(point(px(x), px(top)), size(px(1.5), px((bottom - top).max(1.0)))),
                 if played { played_color } else { color },
             ));
         }
@@ -149,10 +141,7 @@ fn paint(
     if let Some(p) = progress {
         let x = f32::from(bounds.origin.x) + p * w;
         window.paint_quad(fill(
-            Bounds::new(
-                point(px(x), bounds.origin.y),
-                size(px(1.5), bounds.size.height),
-            ),
+            Bounds::new(point(px(x), bounds.origin.y), size(px(1.5), bounds.size.height)),
             played_color,
         ));
     }

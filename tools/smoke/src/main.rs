@@ -11,34 +11,50 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use ar_analyze::ContinuityReport;
 use ar_dsp::ParamBank;
 use ar_engine::{
-    BlockRuntime, BlockTelemetry, Engine, RecorderFeed, SessionTelemetry, encode_params,
-    sink_endpoint, source_endpoint,
+    BlockRuntime, BlockTelemetry, Engine, RecorderFeed, SessionTelemetry, encode_params, sink_endpoint, source_endpoint,
 };
-use ar_analyze::ContinuityReport;
 use ar_graph::{
     BlockKind, ChannelSel, OutputDeviceParams, RecordChannels, RecordFormat, RecorderParams, Session, VolumeParams,
 };
 
 fn main() {
-    let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(10);
+    let seconds: u64 = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10);
     let mut session = Session::new("smoke");
     let src = session.add_block(BlockKind::SystemAudio, [0.0, 0.0]);
-    let vol = session.add_block(BlockKind::Volume(VolumeParams { gain_db: -3.0, muted: false }), [0.0, 0.0]);
+    let vol = session.add_block(
+        BlockKind::Volume(VolumeParams {
+            gain_db: -3.0,
+            muted: false,
+        }),
+        [0.0, 0.0],
+    );
     let rec = session.add_block(BlockKind::Recorder(RecorderParams::default()), [0.0, 0.0]);
     let out = session.add_block(BlockKind::OutputDevice(OutputDeviceParams::default()), [0.0, 0.0]);
     session.connect(src, vol).expect("the smoke graph is valid");
     session.connect(vol, rec).expect("the smoke graph is valid");
     session.connect(src, out).expect("the smoke graph is valid");
 
-    let tel: HashMap<_, _> = session.blocks.iter().map(|b| (b.id, Arc::new(BlockTelemetry::default()))).collect();
+    let tel: HashMap<_, _> = session
+        .blocks
+        .iter()
+        .map(|b| (b.id, Arc::new(BlockTelemetry::default())))
+        .collect();
     let mut runtimes = HashMap::new();
 
     let (shared, reader) = source_endpoint(tel[&src].clone());
     runtimes.insert(src, BlockRuntime::Source(reader));
     let bank = Arc::new(ParamBank::default());
-    let kind = session.block(vol).expect("the volume module exists").kind.clone();
+    let kind = session
+        .block(vol)
+        .expect("the volume module exists")
+        .kind
+        .clone();
     bank.store(&encode_params(&kind).expect("volume has parameters"));
     runtimes.insert(vol, BlockRuntime::processor(&kind, true, bank.clone()).expect("volume is a processor"));
     let (producer, consumer) = rtrb::RingBuffer::new(48_000 * 2 * 4);
@@ -52,11 +68,7 @@ fn main() {
         Ok("wav16") => RecordFormat::Wav { bits: 16 },
         _ => RecordFormat::Wav { bits: 24 },
     };
-    let path = std::env::temp_dir().join(format!(
-        "ar-smoke-{}.{}",
-        std::process::id(),
-        format.extension()
-    ));
+    let path = std::env::temp_dir().join(format!("ar-smoke-{}.{}", std::process::id(), format.extension()));
     let recorder = ar_recorder::start(
         ar_recorder::RecorderConfig {
             id: uuid::Uuid::new_v4(),
@@ -78,7 +90,10 @@ fn main() {
     // Simulated capture device: 44.1 kHz, +200 ppm, 512-frame callbacks.
     let dev_stop = stop.clone();
     let device = std::thread::spawn(move || {
-        let nominal: u32 = std::env::var("SMOKE_RATE").ok().and_then(|v| v.parse().ok()).unwrap_or(44_100);
+        let nominal: u32 = std::env::var("SMOKE_RATE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(44_100);
         let rate = f64::from(nominal) * (1.0 + 200e-6);
         let mut writer = shared.writer(nominal, ChannelSel::Stereo { first: 0 });
         let start = Instant::now();

@@ -47,7 +47,8 @@ pub fn default_label(block: &Block) -> String {
     match &block.kind {
         BlockKind::Application(p) => p
             .app
-            .as_ref().map_or_else(|| "App".into(), |a| a.display_name.clone()),
+            .as_ref()
+            .map_or_else(|| "App".into(), |a| a.display_name.clone()),
         BlockKind::SystemAudio => "System".into(),
         BlockKind::InputDevice(_) => "Input".into(),
         BlockKind::OutputDevice(_) => "Monitor".into(),
@@ -114,17 +115,17 @@ pub fn block_subtitle(block: &Block, _cx: &App) -> String {
         BlockKind::Compressor(p) => format!("{:.1}:1 at {:.0} dB", p.ratio, p.threshold_db),
         BlockKind::Eq5(p) => {
             let active = p.bands.iter().filter(|b| b.gain_db.abs() > 0.01).count();
-            if active == 0 {
-                "Flat".into()
-            } else {
-                format!("{active} active bands")
-            }
+            if active == 0 { "Flat".into() } else { format!("{active} active bands") }
         }
         BlockKind::SpeechDenoise(p) => format!("Strength {:.0}%", p.strength * 100.0),
-        BlockKind::Recorder(p) => format!("{} · {}", p.format.label(), match p.channels {
-            ar_graph::RecordChannels::Stereo => "Stereo",
-            ar_graph::RecordChannels::Mono => "Mono",
-        }),
+        BlockKind::Recorder(p) => format!(
+            "{} · {}",
+            p.format.label(),
+            match p.channels {
+                ar_graph::RecordChannels::Stereo => "Stereo",
+                ar_graph::RecordChannels::Mono => "Mono",
+            }
+        ),
     }
 }
 
@@ -156,12 +157,10 @@ pub fn app_icon(block: &Block, cx: &App) -> Option<std::sync::Arc<Image>> {
 /// Problems visible before the session runs.
 pub fn static_warning(session: &Session, block: &Block) -> Option<String> {
     match &block.kind {
-        BlockKind::Recorder(_) if session.inputs_of(block.id).is_empty() => {
-            Some("No input connected".into())
+        BlockKind::Recorder(_) if session.inputs_of(block.id).is_empty() => Some("No input connected".into()),
+        BlockKind::OutputDevice(_) if crate::editor::has_feedback_risk(session) => {
+            Some("Monitoring a microphone through speakers can cause feedback. Use headphones.".into())
         }
-        BlockKind::OutputDevice(_) if crate::editor::has_feedback_risk(session) => Some(
-            "Monitoring a microphone through speakers can cause feedback. Use headphones.".into(),
-        ),
         BlockKind::Application(p) if p.app.is_none() => Some("Choose an application".into()),
         BlockKind::Application(_) | BlockKind::SystemAudio => {
             let caps = ar_capture::capabilities();

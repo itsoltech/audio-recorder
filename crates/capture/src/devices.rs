@@ -19,12 +19,9 @@ pub struct DeviceInfo {
 fn describe(dev: &cpal::Device, input: bool, default_id: Option<&str>) -> Option<DeviceInfo> {
     let id = dev.id().ok()?.to_string();
     let name = dev
-        .description().map_or_else(|_| id.clone(), |d| d.name().to_string());
-    let config = if input {
-        dev.default_input_config().ok()?
-    } else {
-        dev.default_output_config().ok()?
-    };
+        .description()
+        .map_or_else(|_| id.clone(), |d| d.name().to_string());
+    let config = if input { dev.default_input_config().ok()? } else { dev.default_output_config().ok()? };
     Some(DeviceInfo {
         is_default: default_id == Some(id.as_str()),
         id,
@@ -101,11 +98,7 @@ impl CaptureStream for DeviceStream {
         }
         let _op = op("reading the default device");
         let host = cpal::default_host();
-        let current = if self.input {
-            host.default_input_device()
-        } else {
-            host.default_output_device()
-        };
+        let current = if self.input { host.default_input_device() } else { host.default_output_device() };
         current
             .and_then(|d| d.id().ok())
             .is_some_and(|id| id.to_string() != self.device_id)
@@ -128,11 +121,7 @@ fn map_build_error(e: &cpal::Error) -> CaptureError {
     }
 }
 
-pub fn open_input(
-    dev: &DeviceRef,
-    channels: ChannelSel,
-    shared: &Arc<SourceShared>,
-) -> Result<DeviceStream> {
+pub fn open_input(dev: &DeviceRef, channels: ChannelSel, shared: &Arc<SourceShared>) -> Result<DeviceStream> {
     let _op = op("opening an input device");
     let (device, device_id) = resolve(dev, true)?;
     let supported = device
@@ -153,12 +142,9 @@ pub fn open_input(
         alive_err.store(false, Ordering::Relaxed);
     };
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => device.build_input_stream(
-            config,
-            move |data: &[f32], _: &_| writer.write(data, ch),
-            err,
-            None,
-        ),
+        cpal::SampleFormat::F32 => {
+            device.build_input_stream(config, move |data: &[f32], _: &_| writer.write(data, ch), err, None)
+        }
         cpal::SampleFormat::I16 => {
             let mut conv = vec![0.0f32; 4096 * ch];
             device.build_input_stream(
@@ -192,15 +178,11 @@ pub fn open_input(
             )
         }
         other => {
-            return Err(CaptureError::Other(format!(
-                "Unsupported sample format {other:?}"
-            )));
+            return Err(CaptureError::Other(format!("Unsupported sample format {other:?}")));
         }
     }
     .map_err(|e| map_build_error(&e))?;
-    stream
-        .play()
-        .map_err(|e| CaptureError::Other(e.to_string()))?;
+    stream.play().map_err(|e| CaptureError::Other(e.to_string()))?;
     Ok(DeviceStream {
         stream: Some(stream),
         alive,
@@ -231,12 +213,9 @@ pub fn open_output(dev: &DeviceRef, shared: &Arc<SinkShared>) -> Result<DeviceSt
         alive_err.store(false, Ordering::Relaxed);
     };
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => device.build_output_stream(
-            config,
-            move |data: &mut [f32], _: &_| reader.read(data, ch),
-            err,
-            None,
-        ),
+        cpal::SampleFormat::F32 => {
+            device.build_output_stream(config, move |data: &mut [f32], _: &_| reader.read(data, ch), err, None)
+        }
         cpal::SampleFormat::I16 => {
             let mut conv = vec![0.0f32; 4096 * ch];
             device.build_output_stream(
@@ -255,15 +234,11 @@ pub fn open_output(dev: &DeviceRef, shared: &Arc<SinkShared>) -> Result<DeviceSt
             )
         }
         other => {
-            return Err(CaptureError::Other(format!(
-                "Unsupported sample format {other:?}"
-            )));
+            return Err(CaptureError::Other(format!("Unsupported sample format {other:?}")));
         }
     }
     .map_err(|e| CaptureError::Other(e.to_string()))?;
-    stream
-        .play()
-        .map_err(|e| CaptureError::Other(e.to_string()))?;
+    stream.play().map_err(|e| CaptureError::Other(e.to_string()))?;
     Ok(DeviceStream {
         stream: Some(stream),
         alive,

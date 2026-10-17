@@ -38,7 +38,13 @@ pub(crate) fn downmix(input: &[f32], channels: RecordChannels, out: &mut Vec<f32
     out.clear();
     match channels {
         RecordChannels::Stereo => out.extend_from_slice(input),
-        RecordChannels::Mono => out.extend(input.as_chunks::<2>().0.iter().map(|f| f32::midpoint(f[0], f[1]))),
+        RecordChannels::Mono => out.extend(
+            input
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|f| f32::midpoint(f[0], f[1])),
+        ),
     }
 }
 
@@ -101,9 +107,7 @@ fn open_encoder(cfg: &RecorderConfig, file: File) -> io::Result<Box<dyn Encoder>
     Ok(match cfg.format {
         RecordFormat::Wav { bits } => Box::new(wav::WavEncoder::new(w, ch, bits)?),
         RecordFormat::Flac { bits } => Box::new(flac::FlacEncoder::new(w, ch, bits)?),
-        RecordFormat::Opus { bitrate_kbps } => {
-            Box::new(opus_ogg::OpusEncoder::new(w, ch, bitrate_kbps)?)
-        }
+        RecordFormat::Opus { bitrate_kbps } => Box::new(opus_ogg::OpusEncoder::new(w, ch, bitrate_kbps)?),
     })
 }
 
@@ -135,10 +139,7 @@ pub fn start(
         format: cfg.format,
         channels: cfg.channels,
     };
-    std::fs::write(
-        journal_path(&cfg.path),
-        serde_json::to_vec_pretty(&journal).unwrap_or_default(),
-    )?;
+    std::fs::write(journal_path(&cfg.path), serde_json::to_vec_pretty(&journal).unwrap_or_default())?;
     let mut encoder = open_encoder(&cfg, file)?;
     telemetry.set_state(BlockState::Running, None);
     let join = std::thread::Builder::new()

@@ -1,8 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ar_graph::{
-    CompressorParams, DenoiseParams, Eq5Params, EqBandKind, LimiterParams, VolumeParams,
-};
+use ar_graph::{CompressorParams, DenoiseParams, Eq5Params, EqBandKind, LimiterParams, VolumeParams};
 
 pub const MAX_PARAMS: usize = 24;
 

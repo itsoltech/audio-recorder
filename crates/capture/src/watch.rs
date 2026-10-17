@@ -49,12 +49,7 @@ impl Drop for OpGuard {
     fn drop(&mut self) {
         let entry = ops().lock().ok().and_then(|mut m| m.remove(&self.0));
         if let Some(e) = entry.filter(|e| e.reported) {
-            tracing::warn!(
-                "{} returned from {} after {:.1} s",
-                e.thread,
-                e.op,
-                e.since.elapsed().as_secs_f64()
-            );
+            tracing::warn!("{} returned from {} after {:.1} s", e.thread, e.op, e.since.elapsed().as_secs_f64());
         }
     }
 }
@@ -63,14 +58,12 @@ fn watchdog() {
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let Ok(mut m) = ops().lock() else { continue };
-        for e in m.values_mut().filter(|e| !e.reported && e.since.elapsed() >= STALL) {
+        for e in m
+            .values_mut()
+            .filter(|e| !e.reported && e.since.elapsed() >= STALL)
+        {
             e.reported = true;
-            tracing::warn!(
-                "{} is stuck in {} for {} s",
-                e.thread,
-                e.op,
-                e.since.elapsed().as_secs()
-            );
+            tracing::warn!("{} is stuck in {} for {} s", e.thread, e.op, e.since.elapsed().as_secs());
         }
     }
 }

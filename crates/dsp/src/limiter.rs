@@ -77,11 +77,7 @@ impl Processor for Limiter {
             let l = buf.ch[0][i] * self.pre_gain;
             let r = buf.ch[1][i] * self.pre_gain;
             let peak = l.abs().max(r.abs());
-            let required = if peak > self.ceiling {
-                self.ceiling / peak
-            } else {
-                1.0
-            };
+            let required = if peak > self.ceiling { self.ceiling / peak } else { 1.0 };
             // Instant attack, smooth release.
             self.release_env += (1.0 - self.release_env) * self.release_coef;
             self.release_env = self.release_env.min(required);

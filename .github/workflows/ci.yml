@@ -10,13 +10,15 @@ permissions:
 
 jobs:
   check:
-    name: Clippy and tests (macOS)
+    name: Format, clippy and tests (macOS)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      # rust-toolchain.toml selects the toolchain and clippy; rustup on the
-      # runner installs them on the first cargo call.
+      # rust-toolchain.toml selects the toolchain, rustfmt and clippy; rustup
+      # on the runner installs them on the first cargo call.
       - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
       # Warnings fail the build through the workspace lints in Cargo.toml.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked

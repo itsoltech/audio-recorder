@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use ar_capture::{CaptureError, CaptureStream, MicPermission};
 use ar_dsp::ParamBank;
 use ar_engine::{
-    BlockRuntime, BlockState, BlockTelemetry, Engine, EngineHandle, RecorderFeed,
-    SessionTelemetry, SinkShared, SourceShared, encode_params, sink_endpoint, source_endpoint,
+    BlockRuntime, BlockState, BlockTelemetry, Engine, EngineHandle, RecorderFeed, SessionTelemetry, SinkShared,
+    SourceShared, encode_params, sink_endpoint, source_endpoint,
 };
 use ar_graph::{AppRef, BlockId, BlockKind, ChannelSel, DeviceRef, Session};
 use ar_recorder::{FinishedRecording, RecorderConfig, RecorderHandle};
@@ -77,7 +77,11 @@ impl SessionRuntime {
                 BlockKind::Application(p) => {
                     let (shared, reader) = source_endpoint(telemetry.clone());
                     sources.push(SourceJob {
-                        name: p.app.as_ref().map(|a| a.display_name.clone()).unwrap_or_default(),
+                        name: p
+                            .app
+                            .as_ref()
+                            .map(|a| a.display_name.clone())
+                            .unwrap_or_default(),
                         shared,
                         spec: SourceSpec::App(p.app.clone()),
                         next_try: Instant::now(),
@@ -238,10 +242,7 @@ impl SessionRuntime {
             if w.is_finished() {
                 let _ = w.join();
             } else {
-                tracing::warn!(
-                    "{} did not stop in time; leaving it",
-                    w.thread().name().unwrap_or("capture thread")
-                );
+                tracing::warn!("{} did not stop in time; leaving it", w.thread().name().unwrap_or("capture thread"));
             }
         }
         self.recorders
@@ -289,11 +290,7 @@ fn run_source(mut job: SourceJob, stop: &AtomicBool) {
                     // just closed its audio.
                     job.next_try = Instant::now();
                 } else {
-                    t.set_status(
-                        BlockState::Error,
-                        Some("Disconnected"),
-                        Some("Device disconnected".into()),
-                    );
+                    t.set_status(BlockState::Error, Some("Disconnected"), Some("Device disconnected".into()));
                     job.next_try = retry_in(1);
                 }
             } else if s.needs_restart() {
@@ -344,11 +341,7 @@ fn run_source(mut job: SourceJob, stop: &AtomicBool) {
                     job.next_try = retry_in(2);
                 }
                 Err(CaptureError::DeviceMissing) => {
-                    t.set_status(
-                        BlockState::Error,
-                        Some("Disconnected"),
-                        Some("Device disconnected".into()),
-                    );
+                    t.set_status(BlockState::Error, Some("Disconnected"), Some("Device disconnected".into()));
                     job.next_try = retry_in(2);
                 }
                 Err(e) => {
@@ -371,11 +364,7 @@ fn run_sink(mut job: SinkJob, stop: &AtomicBool) {
         if let Some(s) = stream.as_ref() {
             if !s.is_alive() {
                 stream = None;
-                t.set_status(
-                    BlockState::Error,
-                    Some("Disconnected"),
-                    Some("Device disconnected".into()),
-                );
+                t.set_status(BlockState::Error, Some("Disconnected"), Some("Device disconnected".into()));
                 job.next_try = retry_in(1);
             } else if s.needs_restart() {
                 stream = None;
@@ -389,11 +378,7 @@ fn run_sink(mut job: SinkJob, stop: &AtomicBool) {
                     t.set_state(BlockState::Running, None);
                 }
                 Err(CaptureError::DeviceMissing) => {
-                    t.set_status(
-                        BlockState::Error,
-                        Some("Disconnected"),
-                        Some("Device disconnected".into()),
-                    );
+                    t.set_status(BlockState::Error, Some("Disconnected"), Some("Device disconnected".into()));
                     job.next_try = retry_in(2);
                 }
                 Err(e) => {

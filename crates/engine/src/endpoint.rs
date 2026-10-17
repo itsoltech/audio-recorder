@@ -195,9 +195,7 @@ impl SourceWriter {
                     self.shared.telemetry.overruns.fetch_add(1, Ordering::Relaxed);
                 }
             });
-            self.shared
-                .max_burst
-                .fetch_max(burst as u32, Ordering::Relaxed);
+            self.shared.max_burst.fetch_max(burst as u32, Ordering::Relaxed);
         }
     }
 
@@ -272,12 +270,11 @@ impl SourceReader {
         if self.available() > target * 4 + SAMPLE_RATE as usize / 10 {
             let excess = self.available() - target;
             self.discard(excess);
-            self.shared
-                .telemetry
-                .overruns
-                .fetch_add(1, Ordering::Relaxed);
+            self.shared.telemetry.overruns.fetch_add(1, Ordering::Relaxed);
         }
-        let rel = self.control.update(self.available() as f64, target as f64, false);
+        let rel = self
+            .control
+            .update(self.available() as f64, target as f64, false);
         self.drift.set_relative(rel);
         while self.fifo.frames() < QUANTUM {
             if self.consumer.slots() < self.chunk.len() {
@@ -296,20 +293,13 @@ impl SourceReader {
         if self.fifo.frames() < QUANTUM {
             // Underrun: emit what is there, then re-prime.
             for i in 0..QUANTUM {
-                let (l, r) = if self.fifo.frames() > 0 {
-                    (self.fifo.pop(), self.fifo.pop())
-                } else {
-                    (0.0, 0.0)
-                };
+                let (l, r) = if self.fifo.frames() > 0 { (self.fifo.pop(), self.fifo.pop()) } else { (0.0, 0.0) };
                 buf.ch[0][i] = l;
                 buf.ch[1][i] = r;
             }
             self.primed = false;
             self.margin = (self.margin + QUANTUM).min(4 * QUANTUM);
-            self.shared
-                .telemetry
-                .underruns
-                .fetch_add(1, Ordering::Relaxed);
+            self.shared.telemetry.underruns.fetch_add(1, Ordering::Relaxed);
             return true;
         }
         for i in 0..QUANTUM {
@@ -480,11 +470,7 @@ impl SinkReader {
         }
         let short = self.fifo.frames() < frames;
         for f in 0..frames {
-            let (l, r) = if self.fifo.frames() > 0 {
-                (self.fifo.pop(), self.fifo.pop())
-            } else {
-                (0.0, 0.0)
-            };
+            let (l, r) = if self.fifo.frames() > 0 { (self.fifo.pop(), self.fifo.pop()) } else { (0.0, 0.0) };
             let frame = &mut out[f * channels..(f + 1) * channels];
             if channels == 1 {
                 frame[0] = f32::midpoint(l, r);
@@ -498,10 +484,7 @@ impl SinkReader {
         }
         if short {
             self.primed = false;
-            self.shared
-                .telemetry
-                .underruns
-                .fetch_add(1, Ordering::Relaxed);
+            self.shared.telemetry.underruns.fetch_add(1, Ordering::Relaxed);
         }
     }
 }

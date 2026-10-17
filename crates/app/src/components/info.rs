@@ -71,9 +71,7 @@ impl RenderOnce for InfoTip {
                         .w(px(CARD_WIDTH))
                         .gap_2()
                         .text_sm()
-                        .when_some(title.clone(), |d, t| {
-                            d.child(div().font_weight(FontWeight::SEMIBOLD).child(t))
-                        })
+                        .when_some(title.clone(), |d, t| d.child(div().font_weight(FontWeight::SEMIBOLD).child(t)))
                         .children(paragraphs.iter().map(|p| div().child(p.clone())))
                 }),
         )

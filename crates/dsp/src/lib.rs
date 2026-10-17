@@ -14,7 +14,7 @@ pub use compressor::Compressor;
 pub use denoise::Denoise;
 pub use eq::{Eq5, response_db};
 pub use limiter::Limiter;
-pub use params::{ParamBank, ParamCodec, MAX_PARAMS};
+pub use params::{MAX_PARAMS, ParamBank, ParamCodec};
 pub use volume::Volume;
 
 pub const SAMPLE_RATE: u32 = 48_000;

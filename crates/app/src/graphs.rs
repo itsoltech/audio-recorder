@@ -157,9 +157,11 @@ impl RenderOnce for ResponseGraph {
                         .into_iter()
                         .map(|(f, t)| label(t, freq_x(f) + 0.01, 0.93, &mono))
                         .collect();
-                    v.extend([(12.0, "+12"), (0.0, "0"), (-12.0, "-12")].into_iter().map(|(g, t)| {
-                        label(t, 0.012, eq_y(g) - 0.035, &mono)
-                    }));
+                    v.extend(
+                        [(12.0, "+12"), (0.0, "0"), (-12.0, "-12")]
+                            .into_iter()
+                            .map(|(g, t)| label(t, 0.012, eq_y(g) - 0.035, &mono)),
+                    );
                     v
                 }
             }
@@ -176,10 +178,7 @@ impl RenderOnce for ResponseGraph {
             .border_1()
             .border_color(black())
             .refine_style(&self.style)
-            .child(
-                canvas(|_, _, _| {}, move |bounds, (), window, _| paint(&plot, bounds, &c, window))
-                    .size_full(),
-            )
+            .child(canvas(|_, _, _| {}, move |bounds, (), window, _| paint(&plot, bounds, &c, window)).size_full())
             .children(labels)
     }
 }
@@ -223,12 +222,16 @@ fn paint(plot: &Plot, bounds: Bounds<Pixels>, c: &Console, window: &mut Window) 
     };
     let dot = |q: Point<Pixels>, r: f32, color: Hsla, window: &mut Window| {
         window.paint_quad(
-            fill(Bounds::new(point(q.x - px(r), q.y - px(r)), size(px(2. * r), px(2. * r))), color)
-                .corner_radii(px(r)),
+            fill(Bounds::new(point(q.x - px(r), q.y - px(r)), size(px(2. * r), px(2. * r))), color).corner_radii(px(r)),
         );
     };
     match plot {
-        Plot::Transfer { curve, threshold, live, reduction } => {
+        Plot::Transfer {
+            curve,
+            threshold,
+            live,
+            reduction,
+        } => {
             let fx = |db: f32| ((db - DB_MIN) / -DB_MIN).clamp(0.0, 1.0);
             let fy = |db: f32| 1.0 - ((db - DB_MIN) / -DB_MIN).clamp(0.0, 1.0);
             for i in 1..6 {
@@ -304,11 +307,5 @@ pub fn reduction_text(kind: &BlockKind, live: Option<&BlockLiveView>) -> Option<
     matches!(kind, BlockKind::Compressor(_) | BlockKind::Limiter(_))
         .then_some(())
         .and(live)
-        .map(|l| {
-            if l.reduction_db < 0.05 {
-                "0.0 dB".to_string()
-            } else {
-                format!("-{:.1} dB", l.reduction_db)
-            }
-        })
+        .map(|l| if l.reduction_db < 0.05 { "0.0 dB".to_string() } else { format!("-{:.1} dB", l.reduction_db) })
 }

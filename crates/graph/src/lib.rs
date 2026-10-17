@@ -52,9 +52,7 @@ pub enum BlockKind {
 impl BlockKind {
     pub fn role(&self) -> BlockRole {
         match self {
-            BlockKind::Application(_) | BlockKind::SystemAudio | BlockKind::InputDevice(_) => {
-                BlockRole::Source
-            }
+            BlockKind::Application(_) | BlockKind::SystemAudio | BlockKind::InputDevice(_) => BlockRole::Source,
             BlockKind::OutputDevice(_) | BlockKind::Recorder(_) => BlockRole::Sink,
             _ => BlockRole::Processor,
         }

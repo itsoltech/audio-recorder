@@ -45,16 +45,9 @@ impl SymphoniaDecoder {
             hint.with_extension(ext);
         }
         let format = symphonia::default::get_probe()
-            .probe(
-                &hint,
-                mss,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
+            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| e.to_string())?;
-        let track = format
-            .default_track(TrackType::Audio)
-            .ok_or("no audio track")?;
+        let track = format.default_track(TrackType::Audio).ok_or("no audio track")?;
         let params = track
             .codec_params
             .as_ref()
@@ -62,7 +55,10 @@ impl SymphoniaDecoder {
             .ok_or("no audio parameters")?
             .clone();
         let track_id = track.id;
-        let channels = params.channels.as_ref().map_or(2, symphonia::core::audio::Channels::count);
+        let channels = params
+            .channels
+            .as_ref()
+            .map_or(2, symphonia::core::audio::Channels::count);
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|e| e.to_string())?;
@@ -154,11 +150,7 @@ impl OpusDecoder {
         }
         let channels = head.data[9].max(1) as usize;
         let pre_skip = u16::from_le_bytes([head.data[10], head.data[11]]) as usize;
-        let ch = if channels == 1 {
-            opus::Channels::Mono
-        } else {
-            opus::Channels::Stereo
-        };
+        let ch = if channels == 1 { opus::Channels::Mono } else { opus::Channels::Stereo };
         let decoder = opus::Decoder::new(48_000, ch).map_err(|e| e.to_string())?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -264,9 +256,7 @@ pub struct Player {
 impl Player {
     pub fn is_playing(&self, id: Uuid) -> bool {
         self.current.as_ref().is_some_and(|p| {
-            p.id == id
-                && p.shared.playing.load(Ordering::Relaxed)
-                && !p.shared.finished.load(Ordering::Relaxed)
+            p.id == id && p.shared.playing.load(Ordering::Relaxed) && !p.shared.finished.load(Ordering::Relaxed)
         })
     }
 
@@ -283,9 +273,9 @@ impl Player {
     }
 
     pub fn any_playing(&self) -> bool {
-        self.current.as_ref().is_some_and(|p| {
-            p.shared.playing.load(Ordering::Relaxed) && !p.shared.finished.load(Ordering::Relaxed)
-        })
+        self.current
+            .as_ref()
+            .is_some_and(|p| p.shared.playing.load(Ordering::Relaxed) && !p.shared.finished.load(Ordering::Relaxed))
     }
 
     pub fn toggle(&mut self, id: Uuid, path: &Path) -> Result<(), String> {
@@ -324,11 +314,7 @@ impl Player {
         let shared = Arc::new(Shared {
             position: AtomicU64::new(0),
             playing: AtomicBool::new(true),
-            seek: AtomicI64::new(if start > 0.0 {
-                (start * RATE as f64) as i64
-            } else {
-                -1
-            }),
+            seek: AtomicI64::new(if start > 0.0 { (start * RATE as f64) as i64 } else { -1 }),
             stop: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             flush: AtomicBool::new(false),
@@ -355,9 +341,7 @@ impl Player {
 fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or("no output device")?;
-    let config = device
-        .default_output_config()
-        .map_err(|e| e.to_string())?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate();
     let channels = config.channels() as usize;
     let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(RATE as usize * 2);
@@ -380,10 +364,7 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
                 let playing = cb_shared.playing.load(Ordering::Relaxed);
                 for frame in data.chunks_mut(channels) {
                     let (l, r) = if playing && consumer.slots() >= 2 {
-                        (
-                            consumer.pop().unwrap_or(0.0),
-                            consumer.pop().unwrap_or(0.0),
-                        )
+                        (consumer.pop().unwrap_or(0.0), consumer.pop().unwrap_or(0.0))
                     } else {
                         (0.0, 0.0)
                     };
@@ -430,10 +411,9 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
         }
         let queued = (producer.buffer().capacity() - producer.slots()) as u64 / 2;
         let played_device = written_device_frames.saturating_sub(queued);
-        shared.position.store(
-            base + (played_device as f64 / ratio) as u64,
-            Ordering::Relaxed,
-        );
+        shared
+            .position
+            .store(base + (played_device as f64 / ratio) as u64, Ordering::Relaxed);
         if ended {
             if queued == 0 {
                 break;

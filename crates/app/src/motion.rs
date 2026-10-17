@@ -182,7 +182,13 @@ pub fn text_swap(swap: &Swap<SharedString>) -> Div {
             let e = in_out(p);
             div()
                 .relative()
-                .child(div().relative().top(px(TEXT_DISTANCE * (1.0 - e))).opacity(e).child(current))
+                .child(
+                    div()
+                        .relative()
+                        .top(px(TEXT_DISTANCE * (1.0 - e)))
+                        .opacity(e)
+                        .child(current),
+                )
                 .child(
                     div()
                         .absolute()

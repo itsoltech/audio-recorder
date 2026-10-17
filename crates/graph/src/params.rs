@@ -26,7 +26,10 @@ pub enum DeviceRef {
     /// Follows the system default device.
     #[default]
     Default,
-    Named { id: String, name: String },
+    Named {
+        id: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

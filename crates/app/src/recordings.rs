@@ -18,9 +18,9 @@ use uuid::Uuid;
 
 use crate::components::menu::{self, ConsoleMenu, MenuEntry};
 use crate::components::{Hint, Waveform, dialogs};
-use crate::theme::{self, ModuleSurface as _};
 use crate::live::format_clock;
 use crate::state::AppState;
+use crate::theme::{self, ModuleSurface as _};
 
 pub struct RecordingsPanel {
     session: SessionId,
@@ -37,9 +37,7 @@ impl RecordingsPanel {
         let subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
         let tick = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
+                cx.background_executor().timer(Duration::from_millis(100)).await;
                 let ok = this.update(cx, |_, cx| {
                     if AppState::global(cx).read(cx).player.any_playing() {
                         cx.notify();
@@ -161,7 +159,8 @@ impl RecordingsPanel {
                                     r
                                 });
                                 if let Err(e) = res {
-                                    window.push_notification((NotificationType::Error, format!("Cannot play: {e}")), cx);
+                                    window
+                                        .push_notification((NotificationType::Error, format!("Cannot play: {e}")), cx);
                                 }
                             })
                             .flex_1()
@@ -260,7 +259,9 @@ pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
     let missing = entry.is_missing();
     let playing = AppState::global(cx).read(cx).player.is_playing(id);
     let mut detail = vec![
-        entry.duration_ms.map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0)),
+        entry
+            .duration_ms
+            .map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0)),
         entry.format.label().clone(),
     ];
     if missing {
@@ -325,7 +326,8 @@ pub fn take_chip(
     let playing = AppState::global(cx).read(cx).player.is_playing(id);
     let path = entry.path.clone();
     let length = entry
-        .duration_ms.map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0));
+        .duration_ms
+        .map_or_else(|| "—".into(), |d| format_clock(d as f64 / 1000.0));
     let c = theme::console(cx);
     h_flex()
         .id(("chip", id.as_u128() as u64))

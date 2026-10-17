@@ -24,17 +24,10 @@ fn err<E: std::fmt::Display>(e: E) -> io::Error {
 
 impl OpusEncoder {
     pub fn new(w: BufWriter<File>, channels: u16, bitrate_kbps: u16) -> io::Result<Self> {
-        let ch = if channels == 1 {
-            opus::Channels::Mono
-        } else {
-            opus::Channels::Stereo
-        };
-        let mut encoder =
-            opus::Encoder::new(48_000, ch, opus::Application::Audio).map_err(err)?;
+        let ch = if channels == 1 { opus::Channels::Mono } else { opus::Channels::Stereo };
+        let mut encoder = opus::Encoder::new(48_000, ch, opus::Application::Audio).map_err(err)?;
         let bitrate = i32::from(bitrate_kbps.clamp(16, 256)) * 1000;
-        encoder
-            .set_bitrate(opus::Bitrate::Bits(bitrate))
-            .map_err(err)?;
+        encoder.set_bitrate(opus::Bitrate::Bits(bitrate)).map_err(err)?;
         let pre_skip = encoder.get_lookahead().map_err(err)? as u64;
         let serial = rand_serial();
         let mut writer = PacketWriter::new(w);
@@ -71,12 +64,7 @@ impl OpusEncoder {
         })
     }
 
-    fn encode_frame(
-        &mut self,
-        frame: &[f32],
-        real_frames: usize,
-        end: PacketWriteEndInfo,
-    ) -> io::Result<()> {
+    fn encode_frame(&mut self, frame: &[f32], real_frames: usize, end: PacketWriteEndInfo) -> io::Result<()> {
         let n = self
             .encoder
             .encode_float(frame, &mut self.packet)
@@ -84,8 +72,7 @@ impl OpusEncoder {
         self.granule += real_frames as u64;
         self.packets_since_page += 1;
         // A page per second keeps the file playable after a crash.
-        let end = if matches!(end, PacketWriteEndInfo::NormalPacket) && self.packets_since_page >= 50
-        {
+        let end = if matches!(end, PacketWriteEndInfo::NormalPacket) && self.packets_since_page >= 50 {
             PacketWriteEndInfo::EndPage
         } else {
             end

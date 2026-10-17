@@ -35,7 +35,9 @@ impl Wire {
         let samples = match style {
             WireStyle::Curved => {
                 let c = curve_controls(a, b);
-                (0..=STEPS).map(|i| bezier(c, i as f32 / STEPS as f32)).collect()
+                (0..=STEPS)
+                    .map(|i| bezier(c, i as f32 / STEPS as f32))
+                    .collect()
             }
             WireStyle::Straight => vec![a, b],
             WireStyle::Angled => corners(a, b),
@@ -85,11 +87,7 @@ impl Wire {
                 let ((x0, y0), (x1, y1)) = (xy(w[0]), xy(w[1]));
                 let (dx, dy) = (x1 - x0, y1 - y0);
                 let len2 = dx * dx + dy * dy;
-                let t = if len2 > 0.0 {
-                    (((qx - x0) * dx + (qy - y0) * dy) / len2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let t = if len2 > 0.0 { (((qx - x0) * dx + (qy - y0) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
                 let (ex, ey) = (x0 + t * dx - qx, y0 + t * dy - qy);
                 (ex * ex + ey * ey).sqrt()
             })
@@ -125,7 +123,10 @@ fn corners(a: P, b: P) -> Vec<P> {
     // Aligned ports give zero-length segments; drop their duplicate points.
     let mut out: Vec<P> = Vec::with_capacity(pts.len());
     for q in pts {
-        if out.last().is_none_or(|l| (f32::from(l.x - q.x)).abs() + (f32::from(l.y - q.y)).abs() > 0.01) {
+        if out
+            .last()
+            .is_none_or(|l| (f32::from(l.x - q.x)).abs() + (f32::from(l.y - q.y)).abs() > 0.01)
+        {
             out.push(q);
         }
     }
@@ -152,10 +153,7 @@ fn rounded_samples(pts: &[P]) -> Vec<P> {
         for i in 1..=6 {
             let t = i as f32 / 6.0;
             let u = 1.0 - t;
-            out.push(p(
-                u * u * x1 + 2.0 * u * t * cx + t * t * x2,
-                u * u * y1 + 2.0 * u * t * cy + t * t * y2,
-            ));
+            out.push(p(u * u * x1 + 2.0 * u * t * cx + t * t * x2, u * u * y1 + 2.0 * u * t * cy + t * t * y2));
         }
     }
     out.push(*pts.last().expect("route has points"));

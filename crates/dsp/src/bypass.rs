@@ -65,11 +65,7 @@ impl Bypass {
         }
         let step = 1.0 / FADE as f32;
         for i in 0..QUANTUM {
-            self.mix = if target > self.mix {
-                (self.mix + step).min(1.0)
-            } else {
-                (self.mix - step).max(0.0)
-            };
+            self.mix = if target > self.mix { (self.mix + step).min(1.0) } else { (self.mix - step).max(0.0) };
             for c in 0..2 {
                 buf.ch[c][i] = self.mix * buf.ch[c][i] + (1.0 - self.mix) * self.dry.ch[c][i];
             }

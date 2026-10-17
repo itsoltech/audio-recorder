@@ -52,7 +52,11 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut out = gpui_kit::assets::Assets.list(path)?;
         if path.trim_end_matches('/') == "icons" || path.is_empty() {
-            out.extend(ICONS.iter().map(|(n, _)| SharedString::from(format!("icons/{n}.svg"))));
+            out.extend(
+                ICONS
+                    .iter()
+                    .map(|(n, _)| SharedString::from(format!("icons/{n}.svg"))),
+            );
         }
         Ok(out)
     }

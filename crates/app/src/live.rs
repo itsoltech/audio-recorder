@@ -45,9 +45,7 @@ impl SessionLive {
     pub fn new(session: SessionId, cx: &mut Context<Self>) -> Self {
         let task = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
+                cx.background_executor().timer(Duration::from_millis(33)).await;
                 if this.update(cx, SessionLive::refresh).is_err() {
                     break;
                 }

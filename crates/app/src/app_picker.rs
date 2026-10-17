@@ -110,9 +110,8 @@ impl AppPicker {
     }
 
     fn items(&self, state: &AppState) -> Vec<Item> {
-        let matches = |a: &ar_capture::AppInfo| {
-            self.query.is_empty() || a.app.display_name.to_lowercase().contains(&self.query)
-        };
+        let matches =
+            |a: &ar_capture::AppInfo| self.query.is_empty() || a.app.display_name.to_lowercase().contains(&self.query);
         let running: Vec<_> = state.apps.iter().filter(|a| matches(a)).cloned().collect();
         let installed: Vec<_> = state
             .installed
@@ -149,14 +148,10 @@ impl RenderOnce for AppPicker {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let items = self.items(AppState::global(cx).read(cx));
         if items.is_empty() {
-            return Hint::new(if self.query.is_empty() {
-                "No applications found"
-            } else {
-                "No applications match"
-            })
-            .text_sm()
-            .refine_style(&self.style)
-            .into_any_element();
+            return Hint::new(if self.query.is_empty() { "No applications found" } else { "No applications match" })
+                .text_sm()
+                .refine_style(&self.style)
+                .into_any_element();
         }
         let height = px(ROW * items.len().min(MAX_ROWS) as f32);
         let count = items.len();
@@ -187,9 +182,7 @@ impl RenderOnce for AppPicker {
                                     s.set_block_kind(
                                         session,
                                         block,
-                                        BlockKind::Application(ApplicationParams {
-                                            app: Some(app),
-                                        }),
+                                        BlockKind::Application(ApplicationParams { app: Some(app) }),
                                         cx,
                                     );
                                 });

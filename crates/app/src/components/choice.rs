@@ -79,9 +79,7 @@ impl RenderOnce for ChoiceButtons {
                             .small()
                             .disabled(disabled)
                             .when(selected, ButtonVariants::primary)
-                            .when_some(on_select, |b, f| {
-                                b.on_click(move |_, window, cx| f(&i, window, cx))
-                            })
+                            .when_some(on_select, |b, f| b.on_click(move |_, window, cx| f(&i, window, cx)))
                     }),
             )
     }
@@ -150,14 +148,10 @@ impl RenderOnce for OptionRow {
             .py_1()
             .rounded_md()
             .cursor_pointer()
-            .when(self.selected, |d| {
-                d.bg(theme.accent).text_color(theme.accent_foreground)
-            })
+            .when(self.selected, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
             .hover(|d| d.bg(theme.muted))
             .refine_style(&self.style)
-            .when_some(self.on_click, |d, f| {
-                d.on_click(move |_, window, cx| f(window, cx))
-            })
+            .when_some(self.on_click, |d, f| d.on_click(move |_, window, cx| f(window, cx)))
             .when_some(self.icon, |d, i| d.child(img(i).size(px(18.))))
             .child(div().flex_1().text_sm().truncate().child(self.label))
             .when_some(self.detail, |d, t| d.child(Hint::new(t)))

@@ -24,7 +24,8 @@ impl Paths {
     pub fn detect() -> Self {
         let dirs = directories::ProjectDirs::from("dev", APP_NAME, APP_NAME);
         let data = dirs
-            .as_ref().map_or_else(|| std::env::temp_dir().join(APP_NAME), |d| d.data_dir().to_path_buf());
+            .as_ref()
+            .map_or_else(|| std::env::temp_dir().join(APP_NAME), |d| d.data_dir().to_path_buf());
         let music = directories::UserDirs::new()
             .and_then(|u| {
                 u.audio_dir()
@@ -146,10 +147,7 @@ impl Settings {
     }
 
     pub fn save(&self, paths: &Paths) -> io::Result<()> {
-        write_atomic(
-            &Self::file(paths),
-            &serde_json::to_vec_pretty(self).map_err(io::Error::other)?,
-        )
+        write_atomic(&Self::file(paths), &serde_json::to_vec_pretty(self).map_err(io::Error::other)?)
     }
 }
 
@@ -348,7 +346,9 @@ impl Library {
         let bytes = std::fs::read(self.peaks_file(id)).ok()?;
         Some(
             bytes
-                .as_chunks::<8>().0.iter()
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| {
                     (
                         f32::from_le_bytes(c[0..4].try_into().expect("4 bytes")),
