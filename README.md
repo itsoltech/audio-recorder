@@ -1,0 +1,139 @@
+# audio-recorder
+
+A desktop app that captures audio from single applications, from
+everything the system plays and from input devices, sends it through a
+graph of processing modules and records it to files. It is written in
+Rust with [GPUI](https://www.gpui.rs) and [gpui-kit](https://crates.io/crates/gpui-kit).
+
+The project is in early development and has no releases yet. macOS 15 and
+later is the only supported platform. Windows (WASAPI process loopback)
+and Linux (PipeWire) backends are planned.
+
+## What it does
+
+A session is a graph of modules wired from sources to outputs. Each
+running session has its own real-time engine, and several sessions can
+run at once.
+
+- Sources: App Source (one application), System Mix (everything the
+  system plays) and Input (a microphone or another input device, with
+  channel selection). An App Source waits for an application that is not
+  running and resumes when it starts again.
+- Processing: Gain, Level Meter, Limiter, Compressor, 5-Band EQ and
+  Speech Denoise (RNNoise). Each of them can be bypassed without clicks.
+- Outputs: Monitor (an output device) and File Recorder, writing WAV or
+  FLAC at 16 or 24 bits, or Ogg Opus at 16 to 256 kbps, in stereo or
+  mono.
+
+Recordings stay playable while they are written, and recordings cut short
+by a crash are repaired at the next start. Each session window lists its
+takes with a waveform and playback. When an application in a session
+starts using the microphone, for example for a call, the app suggests
+starting the recording, and stopping it when the call ends.
+
+The app makes no network connections.
+
+## Requirements
+
+- macOS 15 or later
+- [rustup](https://rustup.rs); it installs the toolchain pinned in
+  `rust-toolchain.toml` (Rust 1.99.1 with rustfmt and clippy)
+- Xcode Command Line Tools (`xcode-select --install`)
+- CMake, which builds the bundled libopus (`brew install cmake`)
+
+## Build and run
+
+```sh
+scripts/bundle-macos.sh debug    # target/debug/audio-recorder.app
+scripts/bundle-macos.sh          # target/release/audio-recorder.app
+open target/debug/audio-recorder.app
+```
+
+Start the app from the bundle rather than with `cargo run`: macOS grants
+audio permissions to a signed bundle whose `Info.plist` explains why it
+needs them. The script signs with the identity in
+`MACOS_SIGNING_IDENTITY`, or with the first Apple Development identity in
+the keychain. Without one it signs ad hoc; such a signature changes with
+every build, and macOS then denies audio capture without asking again.
+
+On first use macOS asks for two permissions:
+
+- Microphone, for Input modules
+- System audio recording, for App Source and System Mix (System
+  Settings, Privacy & Security, Screen & System Audio Recording)
+
+## Where files go
+
+| What | Where |
+| --- | --- |
+| Sessions, settings, logs | `~/Library/Application Support/dev.audio-recorder.audio-recorder/` |
+| Recordings | `~/Music/audio-recorder/`, or the folder set in settings or on a File Recorder |
+
+Logs rotate at 10 MB, keeping five older files. `RUST_LOG` sets the log level,
+for example `open --env RUST_LOG=debug target/debug/audio-recorder.app`.
+
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo test --workspace
+cargo deny check licenses
+```
+
+Warnings are errors: the lint policy lives in `[workspace.lints]` in the
+root `Cargo.toml` and covers clippy's `pedantic` group and a few
+restriction lints. To silence a lint in one place, use
+`#[expect(lint, reason = "...")]`, not `allow`. CI runs formatting,
+license, clippy and test checks on macOS 15.
+
+Tools that need no audio devices or permissions:
+
+```sh
+# Audio core end to end with simulated devices on skewed clocks:
+# source, engine, recorder and output, then a continuity check
+cargo run -p ar-smoke
+
+# Offline analysis of recordings
+cargo run -p ar-analyze -- continuity take.wav --freq 1000
+cargo run -p ar-analyze -- sync a.wav b.wav
+cargo run -p ar-analyze -- denoise clean.wav processed.wav
+```
+
+A self-test records system audio for a few seconds into
+`$TMPDIR/ar-selftest`, logs the result and quits. `AR_SELFTEST_APP`
+records one application instead, given by bundle id or executable name.
+
+```sh
+open -n --env AR_SELFTEST=5 target/debug/audio-recorder.app
+open -n --env AR_SELFTEST=5 --env AR_SELFTEST_APP=com.apple.Music target/debug/audio-recorder.app
+```
+
+## Workspace
+
+| Crate | Contents |
+| --- | --- |
+| `crates/app` | The GPUI application: windows, graph editor, inspector, takes |
+| `crates/graph` | Session model: modules, connections, validation, JSON format |
+| `crates/engine` | Real-time engine per session with drift-corrected endpoints |
+| `crates/capture` | Core Audio process taps, cpal input and output devices |
+| `crates/dsp` | Processing modules, allocation-free in the audio thread |
+| `crates/recorder` | WAV, FLAC and Ogg Opus writers with crash recovery |
+| `crates/library` | Paths, settings, session files and the recordings index |
+| `tools/smoke` | End-to-end run of the audio core without devices |
+| `tools/analyze` | Continuity, sync and denoise analysis of audio files |
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. The fonts and icons bundled with the app keep their own
+licenses, listed in [NOTICE](NOTICE).
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.

@@ -1,0 +1,60 @@
+audio-recorder
+Copyright (c) 2026 Damian Plewa
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE)
+or the MIT license (LICENSE-MIT), at your option.
+
+The application embeds the third-party material listed below in its
+binary. Each item keeps its own license; the full texts are in the files
+named under "License".
+
+
+Lucide icons
+  Files:   crates/app/assets/icons/*.svg
+  License: ISC, Copyright (c) 2026 Lucide Icons and Contributors.
+           minimize-2, monitor and power derive from Feather: MIT,
+           Copyright (c) 2013-present Cole Bemis.
+           crates/app/assets/icons/LICENSE-Lucide.txt
+
+Barlow and Barlow Semi Condensed fonts
+  Files:   crates/app/assets/fonts/Barlow-*.ttf
+           crates/app/assets/fonts/BarlowSemiCondensed-*.ttf
+  License: SIL Open Font License 1.1,
+           Copyright 2017 The Barlow Project Authors
+           (https://github.com/jpt/barlow)
+           crates/app/assets/fonts/OFL-Barlow.txt
+
+Martian Mono font
+  Files:   crates/app/assets/fonts/MartianMono-*.ttf
+  License: SIL Open Font License 1.1,
+           Copyright 2021 The Martian Mono Project Authors
+           (https://github.com/evilmartians/mono)
+           crates/app/assets/fonts/OFL-MartianMono.txt
+
+Permanent Marker font
+  Files:   crates/app/assets/fonts/PermanentMarker-Regular.ttf
+  License: Apache License 2.0, Copyright (c) 2010 by Font Diner, Inc.
+           Permanent Marker is a trademark of Font Diner, Inc.
+           crates/app/assets/fonts/LICENSE-PermanentMarker.txt
+
+
+Dependencies
+
+Builds of the application also contain the Rust crates listed in
+Cargo.lock, each under the license stated in its own package. Two of
+them compile C code into the binary:
+
+  libopus, through opusic-sys: BSD-3-Clause,
+    Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin,
+    Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding,
+    Erik de Castro Lopo, Mozilla, Amazon
+  RNNoise, ported to Rust as nnnoiseless: BSD-3-Clause,
+    Copyright (c) 2020 Joe Neeman, (c) 2017 Mozilla,
+    (c) 2007-2017 Jean-Marc Valin
+
+Symphonia (audio decoding), audio_thread_priority and option-ext are
+used unmodified under the Mozilla Public License 2.0; their source code
+is available from crates.io.
+
+deny.toml lists the licenses dependencies may use, and
+`cargo deny check licenses` enforces it.

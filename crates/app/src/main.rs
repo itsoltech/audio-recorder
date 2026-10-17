@@ -216,7 +216,7 @@ fn main() {
 }
 
 /// Development aid: records system audio for `secs` seconds, logs the result
-/// and quits. Run with `AR_SELFTEST=5 open target/debug/audio-recorder.app`.
+/// and quits. Run with `open -n --env AR_SELFTEST=5 target/debug/audio-recorder.app`.
 /// `AR_SELFTEST_APP` records one application instead (a bundle id, or an
 /// executable name when it has no dot).
 fn selftest(secs: u64, cx: &mut App) {

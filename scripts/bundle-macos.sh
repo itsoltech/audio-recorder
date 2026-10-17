@@ -23,6 +23,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$OUT/audio-recorder" "$APP/Contents/MacOS/audio-recorder"
 sed "s/__VERSION__/$VERSION/g" crates/app/resources/Info.plist > "$APP/Contents/Info.plist"
 
+# License texts travel with the app: its own and those of the fonts and
+# icons it embeds, as listed in NOTICE.
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp NOTICE LICENSE-MIT LICENSE-APACHE crates/app/assets/fonts/*.txt \
+  crates/app/assets/icons/LICENSE-Lucide.txt "$APP/Contents/Resources/Licenses/"
+
 # A stable signing identity keeps macOS privacy permissions (microphone,
 # system audio recording) across rebuilds. Ad-hoc signatures change with
 # every build, and macOS then silently denies audio capture.

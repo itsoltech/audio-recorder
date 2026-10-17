@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: Format, clippy and tests (macOS)
+    name: Format, licenses, clippy and tests (macOS)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # deny.toml lists the licenses dependencies may use.
+      - name: Dependency licenses
+        run: cargo deny --locked check licenses
       # Warnings fail the build through the workspace lints in Cargo.toml.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
