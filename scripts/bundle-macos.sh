@@ -41,12 +41,8 @@ plist="$APP/Contents/Info.plist"
 xcode_major="$(xcodebuild -version 2>/dev/null | awk -F '[ .]' '/^Xcode / {print $2}' || true)"
 if (( ${xcode_major:-0} >= 26 )); then
   # actool also flattens the layered icon for macOS 15.
-  xcrun actool "$ROOT/crates/app/resources/AppIcon.icon" --compile "$resources" \
-    --platform macosx --minimum-deployment-target "$(plutil -extract LSMinimumSystemVersion raw "$plist")" \
-    --target-device mac --app-icon AppIcon --output-partial-info-plist "$ROOT/$OUT/AppIcon.plist" \
-    --standalone-icon-behavior all --output-format human-readable-text --warnings --notices
-  [[ -s "$resources/Assets.car" ]]
-  plutil -insert CFBundleIconName -string "$(plutil -extract CFBundleIconName raw "$OUT/AppIcon.plist")" "$plist"
+  scripts/compile-icon.sh "$resources"
+  plutil -insert CFBundleIconName -string AppIcon "$plist"
 elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   echo "Xcode 26 or newer is required to package the Icon Composer project" >&2
   exit 1
