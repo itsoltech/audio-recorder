@@ -2,11 +2,12 @@
 //! recordings library and running session runtimes.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use ar_graph::{BlockId, BlockKind, GraphError, Session, SessionId};
 use ar_library::{Library, Paths, RecordingEntry, RecordingStatus, SessionStore, Settings};
+use ar_recorder::FinishedRecording;
 use gpui_kit::*;
 
 use crate::player::Player;
@@ -19,6 +20,8 @@ pub struct AppState {
     pub library: Library,
     pub sessions: Vec<Session>,
     pub runtimes: HashMap<SessionId, SessionRuntime>,
+    // Stop can outlive the last window. Quit also drains these receivers.
+    finishing: HashMap<SessionId, mpsc::Receiver<Vec<FinishedRecording>>>,
     pub windows: HashMap<SessionId, AnyWindowHandle>,
     pub load_errors: Vec<String>,
     pub local_offset: time::UtcOffset,
@@ -115,6 +118,7 @@ impl AppState {
             sessions,
             runtimes: HashMap::new(),
             windows: HashMap::new(),
+            finishing: HashMap::new(),
             load_errors,
             local_offset,
             player: Player::default(),
@@ -257,6 +261,15 @@ impl AppState {
         self.runtimes.contains_key(&id)
     }
 
+    pub fn is_finishing(&self, id: SessionId) -> bool {
+        self.finishing.contains_key(&id)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn saving_count(&self) -> usize {
+        self.finishing.len()
+    }
+
     pub fn running_count(&self) -> usize {
         self.runtimes.len()
     }
@@ -295,8 +308,8 @@ impl AppState {
         cx.notify();
     }
 
-    /// The file reader has already assigned fresh session and module IDs.
-    pub fn add_imported_session(&mut self, mut session: Session, cx: &mut Context<Self>) -> std::io::Result<SessionId> {
+    /// Persist a new graph with fresh IDs before exposing it in the UI.
+    pub fn add_session(&mut self, mut session: Session, cx: &mut Context<Self>) -> std::io::Result<SessionId> {
         session.name = self.unique_name(&session.name);
         self.store.save(&session)?;
         let id = session.id;
@@ -318,13 +331,17 @@ impl AppState {
     }
 
     pub fn delete_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
-        if self.is_running(id) {
+        if self.is_running(id) || self.finishing.contains_key(&id) {
             return;
         }
         if let Some(w) = self.windows.remove(&id) {
             let _ = w.update(cx, |_, window, _| window.remove_window());
         }
         self.sessions.retain(|s| s.id != id);
+        let favorite = self.settings.favorites.remove(&id);
+        if self.settings.quick_sessions.remove(&id) || favorite {
+            self.save_settings(cx);
+        }
         self.dirty.remove(&id);
         self.library.forget_session(id);
         if let Err(e) = self.store.delete(id) {
@@ -411,7 +428,7 @@ impl AppState {
     }
 
     pub fn start_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
-        if self.is_running(id) {
+        if self.is_running(id) || self.finishing.contains_key(&id) {
             return;
         }
         self.flush_saves(cx);
@@ -432,62 +449,71 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_paused(&mut self, id: SessionId, paused: bool, cx: &mut Context<Self>) {
+        if let Some(rt) = self.runtimes.get(&id) {
+            rt.set_paused(paused);
+            cx.notify();
+        }
+    }
+
     pub fn stop_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
         let Some(rt) = self.runtimes.remove(&id) else {
             return;
         };
         cx.notify();
-        // Stopping joins threads and finishes files; do it off the UI thread.
-        let task = cx.background_spawn(async move { rt.stop() });
+        // Keep ownership of the result in AppState until the library has
+        // indexed it, including when Quit immediately follows Stop.
+        let (send, receive) = mpsc::channel();
+        self.finishing.insert(id, receive);
+        let task = cx.background_spawn(async move {
+            let _ = send.send(rt.stop());
+        });
         cx.spawn(async move |this, cx| {
-            let finished = task.await;
+            task.await;
             let _ = this.update(cx, |state, cx| {
-                for f in finished {
-                    if let Some(err) = &f.error {
-                        Self::notice(Some(f.session_id), err.clone(), cx);
+                if let Some(receive) = state.finishing.remove(&id) {
+                    for f in receive.recv().unwrap_or_default() {
+                        if let Some(err) = &f.error {
+                            Self::notice(Some(f.session_id), err.clone(), cx);
+                        }
+                        state.add_recording(f);
                     }
-                    state.library.add(
-                        RecordingEntry {
-                            id: f.id,
-                            session_id: f.session_id,
-                            path: f.path.clone(),
-                            started_at: f.started_at,
-                            duration_ms: Some(f.duration_ms),
-                            format: f.format,
-                            channels: f.channels,
-                            status: RecordingStatus::Complete,
-                            error: f.error.clone(),
-                        },
-                        &f.peaks,
-                    );
+                    #[cfg(sparkle)]
+                    crate::updates::end_session(cx);
+                    cx.notify();
                 }
-                #[cfg(sparkle)]
-                crate::updates::end_session(cx);
-                cx.notify();
             });
         })
         .detach();
     }
 
+    fn add_recording(&mut self, f: FinishedRecording) {
+        self.library.add(
+            RecordingEntry {
+                id: f.id,
+                session_id: f.session_id,
+                path: f.path,
+                started_at: f.started_at,
+                duration_ms: Some(f.duration_ms),
+                format: f.format,
+                channels: f.channels,
+                status: RecordingStatus::Complete,
+                error: f.error,
+            },
+            &f.peaks,
+        );
+    }
+
     /// Stops every session synchronously (used when quitting).
     pub fn stop_all_blocking(&mut self) {
-        let runtimes: Vec<_> = self.runtimes.drain().collect();
-        for (_, rt) in runtimes {
+        for (_, rt) in std::mem::take(&mut self.runtimes) {
             for f in rt.stop() {
-                self.library.add(
-                    RecordingEntry {
-                        id: f.id,
-                        session_id: f.session_id,
-                        path: f.path.clone(),
-                        started_at: f.started_at,
-                        duration_ms: Some(f.duration_ms),
-                        format: f.format,
-                        channels: f.channels,
-                        status: RecordingStatus::Complete,
-                        error: f.error,
-                    },
-                    &f.peaks,
-                );
+                self.add_recording(f);
+            }
+        }
+        for (_, receive) in std::mem::take(&mut self.finishing) {
+            for f in receive.recv().unwrap_or_default() {
+                self.add_recording(f);
             }
         }
     }

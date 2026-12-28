@@ -99,7 +99,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [[ ! -s "$notes" ]]; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            echo "For Apple silicon on macOS 15 or later. Unzip and move Audio Recorder.app to Applications." > "$notes"
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --latest \
             --title "Audio Recorder $GITHUB_REF_NAME" \
-            --notes "For Apple silicon on macOS 15 or later. Unzip and move Audio Recorder.app to Applications." \
+            --notes-file "$notes" \
             dist/audio-recorder-*-macos-arm64.zip dist/appcast.xml dist/SHA256SUMS

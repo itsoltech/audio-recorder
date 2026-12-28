@@ -49,11 +49,52 @@ struct Endpoint {
     recorder: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    Stopped,
+    Running,
+    Paused,
+    Saving,
+}
+
+impl Transport {
+    fn for_session(id: SessionId, state: &AppState) -> Self {
+        match state.runtimes.get(&id) {
+            Some(runtime) if runtime.is_paused() => Self::Paused,
+            Some(_) => Self::Running,
+            None if state.is_finishing(id) => Self::Saving,
+            None => Self::Stopped,
+        }
+    }
+
+    fn active(self) -> bool {
+        matches!(self, Self::Running | Self::Paused)
+    }
+
+    fn action(self) -> (&'static str, IconName) {
+        match self {
+            Self::Stopped | Self::Saving => ("Start", IconName::Play),
+            Self::Running | Self::Paused => ("Stop", IconName::Square),
+        }
+    }
+
+    /// Honor the displayed action even if a shortcut changed the session while the menu was open.
+    fn activate(self, id: SessionId, cx: &mut App) {
+        AppState::global(cx).update(cx, |s, cx| match self {
+            Self::Stopped => s.start_session(id, cx),
+            Self::Running | Self::Paused => s.stop_session(id, cx),
+            Self::Saving => {}
+        });
+    }
+}
+
 /// What a card shows, read from the app state at once.
 struct Card {
     id: SessionId,
     name: String,
-    running: bool,
+    favorite: bool,
+    transport: Transport,
+    recording: bool,
     seconds: f64,
     /// While running: modules with errors and sources waiting for audio.
     errors: usize,
@@ -91,7 +132,9 @@ fn card(id: SessionId, cx: &App) -> Option<Card> {
     Some(Card {
         id,
         name: session.name.clone(),
-        running: runtime.is_some(),
+        favorite: state.settings.favorites.contains(&id),
+        transport: Transport::for_session(id, state),
+        recording: runtime.is_some_and(|rt| rt.has_running_recorder(session)),
         seconds: runtime.map_or(0.0, super::runtime::SessionRuntime::seconds),
         errors: count(BlockState::Error),
         waiting: count(BlockState::Waiting),
@@ -121,16 +164,6 @@ fn when(t: OffsetDateTime, offset: UtcOffset) -> String {
         t.format(format_description!("[day padding:none] [month repr:short] [year]"))
             .unwrap_or_default()
     }
-}
-
-fn toggle_run(id: SessionId, cx: &mut App) {
-    AppState::global(cx).update(cx, |s, cx| {
-        if s.is_running(id) {
-            s.stop_session(id, cx);
-        } else {
-            s.start_session(id, cx);
-        }
-    });
 }
 
 /// Sources, an arrow and outputs, e.g. "Slack  Mic → FLAC 24-bit".
@@ -331,7 +364,18 @@ impl SessionsWindow {
     fn render_bar(cards: &[Card], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
-        let running = cards.iter().filter(|c| c.running).count();
+        let active = cards.iter().filter(|card| card.transport.active()).count();
+        let paused = cards
+            .iter()
+            .filter(|card| card.transport == Transport::Paused)
+            .count();
+        let (activity, led) = if paused == 0 {
+            ("running", c.led_green)
+        } else if paused == active {
+            ("paused", c.led_amber)
+        } else {
+            ("active", c.led_green)
+        };
         TitleBar::new()
             .h(px(BAR_H))
             .pr(px(10.))
@@ -342,15 +386,15 @@ impl SessionsWindow {
                     .flex_1()
                     .gap(px(10.))
                     .child(Title::new("Sessions"))
-                    .when(!cards.is_empty() && (running == 0 || window.viewport_size().width >= px(620.)), |d| {
+                    .when(!cards.is_empty() && (active == 0 || window.viewport_size().width >= px(620.)), |d| {
                         d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm())
                     })
-                    .when(running > 0, |d| {
+                    .when(active > 0, |d| {
                         d.child(
                             h_flex()
                                 .gap(px(6.))
-                                .child(Led::new(c.led_green))
-                                .child(Hint::new(format!("{running} running")).text_sm()),
+                                .child(Led::new(led))
+                                .child(Hint::new(format!("{active} {activity}")).text_sm()),
                         )
                     })
                     .child(div().flex_1())
@@ -377,7 +421,7 @@ impl SessionsWindow {
     }
 
     /// One session: LED, tape label and signal chain; the counter while it
-    /// runs, the takes while it does not; Start or Stop and the menu.
+    /// runs, the takes while it does not; transport controls and the menu.
     /// Clicking the card opens the session.
     fn render_card(card: Card, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
@@ -386,19 +430,31 @@ impl SessionsWindow {
         let offset = AppState::global(cx).read(cx).local_offset;
         let id = card.id;
         let key = id.as_u128() as u64;
-        let (status, led) = ui::session_status(card.running, card.errors, card.waiting, &c);
+        let transport = card.transport;
+        let active = transport.active();
+        let paused = transport == Transport::Paused;
+        let saving = transport == Transport::Saving;
+        let (status, led) = ui::session_status(active, card.errors, card.waiting, &c);
+        let (status, led) = match transport {
+            Transport::Paused if card.errors > 0 || card.waiting > 0 => (format!("Paused · {status}"), led),
+            Transport::Paused => ("Paused".into(), c.led_amber),
+            Transport::Saving => ("Saving…".into(), c.led_amber),
+            _ => (status, led),
+        };
         let hover_line = theme::mix(c.module_line, theme.foreground, 0.25);
-        let side = if card.running {
+        let side = if active || saving {
             v_flex()
                 .items_end()
                 .gap(px(4.))
-                .child(
-                    TapeCounter::new()
-                        .text_size(px(13.))
-                        .line_height(px(16.))
-                        .child(format_counter(card.seconds)),
-                )
-                .child(Hint::new(status))
+                .when(active, |d| {
+                    d.child(
+                        TapeCounter::new()
+                            .text_size(px(13.))
+                            .line_height(px(16.))
+                            .child(format_counter(card.seconds)),
+                    )
+                })
+                .child(Hint::new(status).when(paused || saving, |d| d.text_color(c.value)))
         } else {
             match card.last_take {
                 None => v_flex().items_end().child(Hint::new("No takes yet")),
@@ -409,6 +465,27 @@ impl SessionsWindow {
                     .child(Hint::new(format!("last {}", when(t, offset)))),
             }
         };
+        let pause = card.recording.then(|| {
+            let (icon, tip) = if paused {
+                (IconName::Play, "Resume recording in the same take")
+            } else {
+                (IconName::Pause, "Pause recording and keep monitoring")
+            };
+            icon_key(("pause", key), icon, cx)
+                .when(paused, |d| d.text_color(c.value))
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    AppState::global(cx).update(cx, |s, cx| s.set_paused(id, !paused, cx));
+                })
+        });
+        let run = transport_button(("run", key), transport.action().0, active, &c, theme.foreground)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when_else(
+                saving,
+                |d| d.opacity(0.55).cursor_default(),
+                |d| d.on_click(move |_, _, cx| transport.activate(id, cx)),
+            );
         h_flex()
             .id(("session", key))
             .gap(px(12.))
@@ -433,22 +510,16 @@ impl SessionsWindow {
                     .child(
                         h_flex()
                             .min_w_0()
-                            .child(theme::tape(card.name, false, &c).min_w_0().max_w(px(300.))),
+                            .gap(px(6.))
+                            .child(theme::tape(card.name, false, &c).min_w_0().max_w(px(300.)))
+                            .when(card.favorite, |d| {
+                                d.child(Icon::new(IconName::StarFill).small().text_color(c.value))
+                            }),
                     )
                     .child(chain(&card.sources, &card.outputs, muted, &c).text_color(theme.foreground.opacity(0.85))),
             )
             .child(side.flex_none())
-            .child(
-                transport_button(
-                    ("run", key),
-                    if card.running { "Stop" } else { "Start" },
-                    card.running,
-                    &c,
-                    theme.foreground,
-                )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| toggle_run(id, cx)),
-            )
+            .child(h_flex().flex_none().gap(px(4.)).children(pause).child(run))
             .child(
                 icon_key(("more", key), IconName::Ellipsis, cx)
                     .tooltip(|window, cx| Tooltip::new("More").build(window, cx))
@@ -528,27 +599,44 @@ impl SessionsWindow {
 
 /// Right-click menu of a session card, also behind its ⋯ key.
 fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
-    let (name, detail, running) = {
+    let (name, detail, transport, favorite) = {
         let s = AppState::global(cx).read(cx);
         let modules = s.session(id).map_or(0, |s| s.blocks.len());
         let takes = s.library.items.iter().filter(|r| r.session_id == id).count();
         (
             s.session(id).map(|s| s.name.clone()).unwrap_or_default(),
             format!("{} · {}", ui::plural(modules, "module"), ui::plural(takes, "take")),
-            s.is_running(id),
+            Transport::for_session(id, s),
+            s.settings.favorites.contains(&id),
         )
+    };
+    let (action, icon) = transport.action();
+    let (favorite_action, star) = if favorite {
+        ("Remove from Favorites", IconName::StarOff)
+    } else {
+        ("Add to Favorites", IconName::Star)
     };
     ConsoleMenu::new(name, Some(detail.into()), cx)
         .entry(MenuEntry::new("Open", IconName::ExternalLink, move |_, cx| open_session_window(id, cx)).key("o", "O"))
         .entry(
-            MenuEntry::new(
-                if running { "Stop" } else { "Start" },
-                if running { IconName::Square } else { IconName::Play },
-                move |_, cx| toggle_run(id, cx),
-            )
-            .key("s", "S"),
+            MenuEntry::new(action, icon, move |_, cx| transport.activate(id, cx))
+                .key("s", "S")
+                .disabled(transport == Transport::Saving),
         )
         .separator()
+        .entry(
+            MenuEntry::new(favorite_action, star, move |_, cx| {
+                AppState::global(cx).update(cx, |s, cx| {
+                    if favorite {
+                        s.settings.favorites.remove(&id);
+                    } else {
+                        s.settings.favorites.insert(id);
+                    }
+                    s.save_settings(cx);
+                });
+            })
+            .key("f", "F"),
+        )
         .entry(
             MenuEntry::new("Rename…", Lucide::Pencil, move |window, cx| SessionsWindow::rename(id, window, cx))
                 .key("r", "R"),
@@ -570,7 +658,7 @@ fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
             MenuEntry::new("Delete…", IconName::Delete, move |window, cx| SessionsWindow::delete(id, window, cx))
                 .key("backspace", "⌫")
                 .danger()
-                .disabled(running),
+                .disabled(transport != Transport::Stopped),
         )
 }
 

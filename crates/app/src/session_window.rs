@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Selectable, Sizable, Titl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::buttons::transport_pill;
+use crate::components::buttons::{key_button, transport_pill};
 use crate::components::menu::{self, ConsoleMenu};
 use crate::components::{Hint, Led, SectionTitle, TapeCounter, Title};
 use crate::editor::{DragPreview, EditorEvent, GraphEditor, LibraryDrag, Selection};
@@ -19,6 +19,7 @@ use crate::inspector::{Inspector, InspectorEvent};
 use crate::live::{SessionLive, format_counter};
 use crate::motion::{self, Swap, Tween};
 use crate::recordings::{RecordingsPanel, take_chip, take_menu};
+use crate::runtime::SessionRuntime;
 use crate::state::{AppEvent, AppState};
 use crate::theme::{self, ModuleSurface as _};
 use crate::ui;
@@ -204,26 +205,38 @@ impl SessionWindow {
         });
     }
 
-    /// Session name, Start/Stop, the tape counter and the session state.
+    /// Session name, transport controls, tape counter and session state.
     fn render_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let state = AppState::global(cx);
-        let (name, running) = {
-            let s = state.read(cx);
-            (
-                s.session(self.session)
-                    .map(|s| s.name.clone())
-                    .unwrap_or_default(),
-                s.is_running(self.session),
-            )
-        };
+        let state = state.read(cx);
+        let name = state
+            .session(self.session)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        let runtime = state.runtimes.get(&self.session);
+        let running = runtime.is_some();
+        let recording = runtime
+            .zip(state.session(self.session))
+            .is_some_and(|(rt, session)| rt.has_running_recorder(session));
+        let saving = state.is_finishing(self.session);
+        let paused = runtime.is_some_and(SessionRuntime::is_paused);
         let (seconds, errors, waiting) = {
             let live = self.live.read(cx);
             let count = |st: BlockState| live.blocks.values().filter(|b| b.state == Some(st)).count();
             (if running { live.seconds } else { 0.0 }, count(BlockState::Error), count(BlockState::Waiting))
         };
         let (status, led) = ui::session_status(running, errors, waiting, &c);
+        let (status, led) = if saving {
+            ("Saving…".into(), c.led_amber)
+        } else if paused && (errors > 0 || waiting > 0) {
+            (format!("Paused · {status}"), led)
+        } else if paused {
+            ("Paused".into(), c.led_amber)
+        } else {
+            (status, led)
+        };
         self.start_label
             .set(if running { "STOP" } else { "START" }.into(), motion::QUICK, cx);
         self.start_mark.set(running, motion::FAST, cx);
@@ -255,9 +268,28 @@ impl SessionWindow {
             }));
         let start = transport_pill("start", fill, &c, theme.foreground)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_run(cx)))
+            .when_else(
+                saving,
+                |d| d.opacity(0.55).cursor_default(),
+                |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_run(cx))),
+            )
             .child(mark)
             .child(motion::text_swap(&self.start_label));
+        let pause = recording.then(|| {
+            let (label, icon, tip) = if paused {
+                ("Resume", IconName::Play, "Resume recording in the same take")
+            } else {
+                ("Pause", IconName::Pause, "Pause recording and keep monitoring")
+            };
+            key_button("pause", label, icon, paused, cx)
+                .w(px(92.))
+                .justify_center()
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    AppState::global(cx).update(cx, |s, cx| s.set_paused(this.session, !paused, cx));
+                }))
+        });
         let counter = TapeCounter::new()
             .dim(!running)
             .px(px(10.))
@@ -288,8 +320,9 @@ impl SessionWindow {
                     .h_full()
                     .flex_1()
                     .gap(px(14.))
-                    .child(Title::new(name).max_w(px(260.)).truncate())
+                    .child(Title::new(name).min_w_0().max_w(px(260.)).truncate())
                     .child(start)
+                    .children(pause)
                     .child(counter)
                     .child(
                         h_flex().gap(px(6.)).child(Led::new(led)).child(
@@ -300,7 +333,7 @@ impl SessionWindow {
                         ),
                     )
                     .child(div().flex_1())
-                    .when(running, |d| d.child(Hint::new("Connections are locked while the session runs")))
+                    .when(running, |d| d.child(Hint::new("Connections locked").truncate()))
                     .child(
                         toggle("export", Icon::new(Lucide::FileDown), false, "Export session…").on_click(
                             cx.listener(|this, _, window, cx| crate::transfer::export(this.session, window, cx)),

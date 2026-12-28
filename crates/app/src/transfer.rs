@@ -102,7 +102,7 @@ pub fn import(window: &mut Window, cx: &mut App) {
                     return Ok(());
                 }
                 cx.update(|_, cx| {
-                    let id = AppState::global(cx).update(cx, |s, cx| s.add_imported_session(session, cx))?;
+                    let id = AppState::global(cx).update(cx, |s, cx| s.add_session(session, cx))?;
                     open_session_window(id, cx);
                     Ok(())
                 })?

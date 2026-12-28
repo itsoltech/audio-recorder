@@ -73,6 +73,8 @@ For a local build with the update menu, set `RELEASE_REPO` and
 
 ## Publish a version
 
+Write public release notes in `docs/releases/vX.Y.Z.md`. The workflow uses
+generic installation instructions if the file is absent or empty.
 Set `[workspace.package].version` in the root `Cargo.toml`, refresh
 `Cargo.lock` with `cargo check --workspace`, and commit the changes.
 Push a matching stable tag to the private repository. For example, for

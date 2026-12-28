@@ -25,6 +25,8 @@ tracing-subscriber.workspace = true
 file-rotate.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+async-channel = "2.5.0"
+serde_json.workspace = true
 # Native About panel and call suggestion window shadow.
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"

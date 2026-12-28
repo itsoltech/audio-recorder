@@ -31,6 +31,29 @@ takes with a waveform and playback. When an application in a session
 starts using the microphone, for example for a call, the app suggests
 starting the recording, and stopping it when the call ends.
 
+## Quick Record on macOS
+
+Click the waveform in the menu bar or choose **Audio Recorder → Quick Record…**.
+Choose **Microphone** for the first channel of the default input, **System Audio**
+for stereo playback, **Microphone + System Audio** for a limited stereo mix,
+or **Application** for one running app. Recording starts immediately using
+the default format and takes folder in Settings.
+
+Quick Record creates a regular session. Selecting the same source again
+opens its editor if active or starts a new take if stopped. Changing the
+signal path or default format creates a separate session on the next use,
+preserving your edits. For custom setups, choose **… → Add to Favorites**
+on a session card (or press **F** in that menu) to start it from the menu bar.
+
+The menu bar shows elapsed time for one active session or a count for
+several. Choose **Pause** to suspend writing to all files in a session.
+Input capture, meters and monitoring continue. **Resume** continues the
+same take without adding silence. **Stop** saves it, even while paused.
+Closing the windows leaves sessions running.
+
+Enable **Open Menu with ⌃⌥⌘R** to open the menu from another app with
+Control–Option–Command–R. The shortcut is off by default.
+
 ## Sharing a session
 
 In **Sessions**, open the **…** menu on a session and choose **Export session…**.
@@ -47,7 +70,7 @@ your default folder. Check device selections when moving to another Mac.
 
 ## Installation and updates
 
-After the first public release, download the macOS ZIP from
+Download the latest published macOS ZIP from
 [GitHub Releases](https://github.com/nixuuu/audio-recorder-releases/releases/latest),
 unzip it and move `Audio Recorder.app` to Applications.
 

@@ -220,6 +220,25 @@ impl SessionRuntime {
         self.telemetry.seconds()
     }
 
+    pub fn has_running_recorder(&self, session: &Session) -> bool {
+        session.blocks.iter().any(|b| {
+            matches!(b.kind, BlockKind::Recorder(_))
+                && self
+                    .blocks
+                    .get(&b.id)
+                    .is_some_and(|live| live.telemetry.state() == BlockState::Running)
+        })
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.telemetry.paused.load(Ordering::Relaxed)
+    }
+
+    /// Takes effect at the next audio quantum. The recorder files stay open.
+    pub fn set_paused(&self, paused: bool) {
+        self.telemetry.paused.store(paused, Ordering::Relaxed);
+    }
+
     /// Stops the engine (which closes recorder feeds), then capture, then
     /// waits for every recorder to finish its file.
     pub fn stop(mut self) -> Vec<FinishedRecording> {
@@ -391,4 +410,55 @@ fn run_sink(mut job: SinkJob, stop: &AtomicBool) {
     }
     drop(stream);
     t.set_state(BlockState::Idle, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use ar_graph::{RecordFormat, RecorderParams};
+
+    use super::*;
+
+    #[test]
+    fn stopping_while_paused_finalizes_one_take_after_resume() {
+        let mut session = Session::new("Pause test");
+        // An unconnected meter supplies silence without opening any devices.
+        let meter = session.add_block(BlockKind::Meter, [0.; 2]);
+        let recorder = session.add_block(
+            BlockKind::Recorder(RecorderParams {
+                format: RecordFormat::Wav { bits: 16 },
+                ..Default::default()
+            }),
+            [0.; 2],
+        );
+        session.connect(meter, recorder).expect("meter feeds recorder");
+        let opts = StartOptions {
+            default_folder: std::env::temp_dir().join(format!("ar-pause-{}", session.id)),
+            local_offset: time::UtcOffset::UTC,
+        };
+        let runtime = SessionRuntime::start(&session, &opts);
+        let clock = runtime.telemetry.clone();
+        assert!(!runtime.is_paused());
+        for _ in 0..2 {
+            let before = runtime.seconds();
+            runtime.set_paused(false);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while runtime.seconds() <= before {
+                assert!(Instant::now() < deadline, "recording clock did not advance");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            runtime.set_paused(true);
+            assert!(runtime.is_paused());
+            // A quantum that began before the pause may still complete.
+            let at_pause = clock.frames.load(Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(25));
+            assert!(clock.frames.load(Ordering::Relaxed) <= at_pause + ar_engine::QUANTUM as u64);
+        }
+        let takes = runtime.stop();
+        let [take] = takes.as_slice() else { panic!("expected a single take") };
+        assert!(take.error.is_none(), "{:?}", take.error);
+        let frames = clock.frames.load(Ordering::Relaxed);
+        assert_eq!(take.duration_ms, frames * 1000 / u64::from(ar_engine::SAMPLE_RATE));
+        std::fs::remove_file(&take.path).expect("finished WAV file");
+        std::fs::remove_dir(&opts.default_folder).expect("no extra takes or unfinished journals");
+    }
 }

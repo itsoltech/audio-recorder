@@ -10,11 +10,15 @@ mod layout;
 mod live;
 mod motion;
 mod player;
+#[cfg(target_os = "macos")]
+mod quick;
 mod recordings;
 mod runtime;
 mod session_window;
 mod sessions_window;
 mod state;
+#[cfg(target_os = "macos")]
+mod status_menu;
 mod theme;
 mod transfer;
 mod ui;
@@ -33,7 +37,7 @@ use crate::state::{AppState, GlobalAppState};
 
 actions!(audio_recorder, [Quit, NewSession, ShowSessions]);
 #[cfg(target_os = "macos")]
-actions!(audio_recorder, [About]);
+actions!(audio_recorder, [About, QuickRecord]);
 
 struct SessionsWindowHandle(Option<AnyWindowHandle>);
 
@@ -101,7 +105,7 @@ fn open_sessions_window(cx: &mut App) {
                 // On macOS the app keeps running in the Dock.
                 return true;
             }
-            request_quit(Some(window), cx);
+            request_quit(window, cx);
             false
         });
         cx.new(|cx| SessionsWindow::new(window, cx))
@@ -122,22 +126,35 @@ fn quit_now(cx: &mut App) {
 }
 
 /// Quits, asking first when sessions are running.
-fn request_quit(window: Option<&mut Window>, cx: &mut App) {
+fn request_quit(window: &mut Window, cx: &mut App) {
     let running = AppState::global(cx).read(cx).running_count();
     if running == 0 {
         quit_now(cx);
         return;
     }
-    let Some(window) = window else {
-        quit_now(cx);
-        return;
-    };
     let message = format!(
         "{running} session{} running. Stop {} and quit?",
         if running == 1 { " is" } else { "s are" },
         if running == 1 { "it" } else { "them" }
     );
     components::dialogs::confirm(window, cx, "Quit", message, "Stop and Quit", |_, cx| quit_now(cx));
+}
+
+fn confirm_quit(cx: &mut App) {
+    if AppState::global(cx).read(cx).running_count() == 0 {
+        quit_now(cx);
+        return;
+    }
+    cx.activate(true);
+    if cx.active_window().is_none() {
+        open_sessions_window(cx);
+    }
+    let handle = cx
+        .active_window()
+        .or_else(|| cx.try_global::<SessionsWindowHandle>().and_then(|h| h.0));
+    if let Some(w) = handle {
+        let _ = w.update(cx, |_, window, cx| request_quit(window, cx));
+    }
 }
 
 fn main() {
@@ -183,18 +200,12 @@ fn main() {
         // Global action handlers run while the window that dispatched the
         // action is being updated, so updating that window from here would
         // fail. Defer until the dispatch is over.
-        cx.on_action(|_: &Quit, cx| {
-            cx.defer(|cx| match cx.active_window() {
-                Some(w) => {
-                    if w.update(cx, |_, window, cx| request_quit(Some(window), cx))
-                        .is_err()
-                    {
-                        request_quit(None, cx);
-                    }
-                }
-                None => request_quit(None, cx),
-            });
-        });
+        cx.on_action(|_: &Quit, cx| cx.defer(confirm_quit));
+        #[cfg(target_os = "macos")]
+        {
+            status_menu::install(cx);
+            cx.on_action(|_: &QuickRecord, cx| cx.defer(status_menu::show));
+        }
         cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
         cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
         #[cfg(sparkle)]
@@ -216,6 +227,8 @@ fn main() {
                 MenuItem::action("Check for Updates…", updates::CheckForUpdates),
                 #[cfg(sparkle)]
                 MenuItem::separator(),
+                #[cfg(target_os = "macos")]
+                MenuItem::action("Quick Record…", QuickRecord),
                 MenuItem::action("New Session", NewSession),
                 MenuItem::action("Sessions", ShowSessions),
                 MenuItem::separator(),
@@ -224,6 +237,8 @@ fn main() {
             disabled: false,
         }]);
         cx.on_app_quit(|cx| {
+            #[cfg(target_os = "macos")]
+            status_menu::remove(cx);
             AppState::global(cx).update(cx, |s, cx| {
                 s.flush_saves(cx);
                 s.stop_all_blocking();

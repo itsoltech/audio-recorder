@@ -119,8 +119,11 @@ impl BlockTelemetry {
 
 #[derive(Default)]
 pub struct SessionTelemetry {
+    /// Recording time, excluding quanta processed while paused.
     pub frames: AtomicU64,
     pub running: AtomicBool,
+    /// Pauses all recorder feeds without stopping the live graph.
+    pub paused: AtomicBool,
     pub late_wakeups: AtomicU32,
 }
 

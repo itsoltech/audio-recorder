@@ -1,6 +1,7 @@
 //! Persistent state: application paths, settings, session files and the
 //! recordings index.
 
+use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -129,6 +130,13 @@ pub struct Settings {
     /// Offer to start a session when an app it records starts a call.
     #[serde(default = "yes")]
     pub suggest_recording: bool,
+    /// Local preferences are never part of a shared session.
+    #[serde(default)]
+    pub favorites: BTreeSet<SessionId>,
+    #[serde(default)]
+    pub quick_sessions: BTreeSet<SessionId>,
+    #[serde(default)]
+    pub quick_shortcut: bool,
 }
 
 impl Settings {
@@ -147,6 +155,9 @@ impl Settings {
                 snap_to_grid: true,
                 wire_style: WireStyle::default(),
                 suggest_recording: true,
+                favorites: BTreeSet::new(),
+                quick_sessions: BTreeSet::new(),
+                quick_shortcut: false,
             })
     }
 

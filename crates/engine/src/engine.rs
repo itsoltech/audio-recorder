@@ -143,6 +143,9 @@ impl Engine {
 
     /// Processes one quantum of the whole graph.
     pub fn process_quantum(&mut self) {
+        // Use the same boundary for every recorder and the tape counter.
+        // Sources, effects, meters and monitors keep processing live audio.
+        let paused = self.session.paused.load(Ordering::Relaxed);
         for i in 0..self.nodes.len() {
             self.scratch.clear();
             for &input in &self.nodes[i].inputs {
@@ -172,13 +175,19 @@ impl Engine {
                 }
                 BlockRuntime::Meter => {}
                 BlockRuntime::Output(writer) => writer.write(&self.scratch),
-                BlockRuntime::Recorder(feed) => feed.write(&self.scratch, &node.telemetry),
+                BlockRuntime::Recorder(feed) => {
+                    if !paused {
+                        feed.write(&self.scratch, &node.telemetry);
+                    }
+                }
                 BlockRuntime::Silent => self.scratch.clear(),
             }
             node.telemetry.record_levels(&self.scratch.levels());
             self.bufs[i].copy_from(&self.scratch);
         }
-        self.session.frames.fetch_add(QUANTUM as u64, Ordering::Relaxed);
+        if !paused {
+            self.session.frames.fetch_add(QUANTUM as u64, Ordering::Relaxed);
+        }
     }
 
     /// Starts the real-time thread.
