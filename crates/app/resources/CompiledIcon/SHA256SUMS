@@ -1,0 +1,7 @@
+macOS 15.0
+a2af09f4239b4653050734121a107cfb506f1c2fda090158e8d8cc6971d1970a  crates/app/resources/AppIcon.icon/icon.json
+ee13513ce59ca05d6d5cfa315bb9eecaaaebffa46ea0935e3230d2fd66c707d4  crates/app/resources/AppIcon.icon/Assets/Bezel.svg
+066a09dbc9876527dc42b1c665ec33d434c00608c716b0cecc2f39ff7cc50539  crates/app/resources/AppIcon.icon/Assets/Record.svg
+0006116a77acd0dd2225c9dc8f425f4fcd2e763ed486c58186497e7e389dcc48  crates/app/resources/AppIcon.icon/Assets/Waveform.svg
+2e5459859f45a95a5a111bb93943a8e2b4922cd646a6d0b5ebfe201334213d6e  crates/app/resources/CompiledIcon/AppIcon.icns
+d8d4344aa88977c91905f005adfc4917f4328a265992c00faeaabcbeb6b88bbe  crates/app/resources/CompiledIcon/Assets.car

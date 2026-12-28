@@ -53,10 +53,8 @@ done
 [[ "$(plutil -extract SUEnableAutomaticChecks raw "$plist")" == false ]]
 [[ "$(plutil -extract SURequireSignedFeed raw "$plist")" == true ]]
 [[ -s "$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$plist")" ]]
-if [[ "${GITHUB_ACTIONS:-}" == true ]] || plutil -extract CFBundleIconName raw "$plist" >/dev/null 2>&1; then
-  [[ "$(plutil -extract CFBundleIconName raw "$plist")" == AppIcon ]]
-  [[ -s "$app/Contents/Resources/Assets.car" ]]
-fi
+[[ "$(plutil -extract CFBundleIconName raw "$plist")" == AppIcon ]]
+[[ -s "$app/Contents/Resources/Assets.car" ]]
 otool -L "$app/Contents/MacOS/Audio Recorder" | grep '@rpath/Sparkle.framework/'
 
 out="$work/dist"

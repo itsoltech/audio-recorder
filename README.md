@@ -78,10 +78,12 @@ open "target/debug/Audio Recorder.app"
 ```
 
 Edit `crates/app/resources/AppIcon.icon` in Apple Icon Composer. With Xcode
-26 or newer selected, the bundle script compiles the Liquid Glass icon for
-macOS 26 and later and generates a matching `.icns` for macOS 15. Local
-builds with older Xcode or just the Command Line Tools use the static
-`AppIcon.svg` instead.
+26 or newer, local builds compile the Liquid Glass icon and the matching
+macOS 15 `.icns`. After editing the icon or changing the deployment target,
+run `scripts/prepare-icon.sh --refresh` on a Mac with Xcode 26+ and commit
+`crates/app/resources/CompiledIcon` along with the source. GitHub Actions
+and Command Line Tools builds verify the checksums and use these resources
+because the Apple asset compiler can crash on virtual machines.
 
 Start the app from the bundle rather than with `cargo run`: macOS grants
 audio permissions to a signed bundle whose `Info.plist` explains why it

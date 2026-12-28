@@ -33,18 +33,18 @@ jobs:
 
   check:
     name: Format, licenses, clippy and tests (macOS)
-    runs-on: macos-26
+    runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # The packaging test compresses and signs the debug binary twice.
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compile the macOS icon
-        run: scripts/compile-icon.sh "$RUNNER_TEMP/icon"
+      - name: Verify the precompiled macOS icon
+        run: scripts/prepare-icon.sh "$RUNNER_TEMP/icon"
       # rust-toolchain.toml selects the toolchain, rustfmt and clippy; rustup
       # on the runner installs them on the first cargo call.
       - uses: Swatinem/rust-cache@v2

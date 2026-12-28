@@ -39,27 +39,12 @@ sed "s/__VERSION__/$VERSION/g" crates/app/resources/Info.plist > "$APP/Contents/
 resources="$(cd "$APP/Contents/Resources" && pwd)"
 plist="$APP/Contents/Info.plist"
 xcode_major="$(xcodebuild -version 2>/dev/null | awk -F '[ .]' '/^Xcode / {print $2}' || true)"
-if (( ${xcode_major:-0} >= 26 )); then
-  # actool also flattens the layered icon for macOS 15.
-  scripts/compile-icon.sh "$resources"
-  plutil -insert CFBundleIconName -string AppIcon "$plist"
-elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-  echo "Xcode 26 or newer is required to package the Icon Composer project" >&2
-  exit 1
+if [[ "${GITHUB_ACTIONS:-}" == true ]] || (( ${xcode_major:-0} < 26 )); then
+  scripts/prepare-icon.sh "$resources"
 else
-  echo "Xcode 26+ unavailable, using the static SVG icon" >&2
-  ICONSET="$OUT/AppIcon.iconset"
-  mkdir -p "$ICONSET"
-  sips -s format png crates/app/resources/AppIcon.svg --out "$ICONSET/icon_512x512@2x.png" >/dev/null
-  for size in 16 32 128 256 512; do
-    sips -Z "$size" "$ICONSET/icon_512x512@2x.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-    if [[ "$size" != 512 ]]; then
-      sips -Z "$((size * 2))" "$ICONSET/icon_512x512@2x.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-    fi
-  done
-  iconutil -c icns "$ICONSET" -o "$resources/AppIcon.icns"
+  scripts/compile-icon.sh "$resources"
 fi
-[[ -s "$resources/AppIcon.icns" ]]
+plutil -insert CFBundleIconName -string AppIcon "$plist"
 
 # License texts travel with the app: its own and those of the fonts and
 # icons it embeds, as listed in NOTICE.
