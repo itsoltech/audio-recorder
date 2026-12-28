@@ -1,0 +1,104 @@
+name: macOS release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    environment: release
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      RELEASE_REPO: ${{ vars.RELEASE_REPO }}
+      SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+      APP: target/release/Audio Recorder.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version and public destination
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          : "${SPARKLE_PUBLIC_KEY:?Missing Sparkle public key}"
+          : "${GH_TOKEN:?Missing RELEASE_TOKEN in the release environment}"
+          python3 scripts/check-release.py
+
+      # Build dependencies before importing the Developer ID certificate.
+      - name: Build for Apple silicon
+        run: |
+          AR_SPARKLE_DIR="$(scripts/fetch-sparkle.sh)"
+          export AR_SPARKLE_DIR
+          cargo build --locked --release -p audio-recorder
+
+      - name: Sign the bundle with Developer ID
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          cert="$RUNNER_TEMP/release.p12"
+          password="$(openssl rand -hex 32)"
+          trap 'rm -f "$cert"; security delete-keychain "$keychain"' EXIT
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$cert"
+          security import "$cert" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          unset CERTIFICATE CERTIFICATE_PASSWORD
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
+          [[ -n "$identity" ]] || { echo "Missing Developer ID Application identity"; exit 1; }
+          umask 022
+          MACOS_SIGNING_IDENTITY="$identity" scripts/bundle-macos.sh
+
+      - name: Notarize and staple the ticket
+        env:
+          KEY_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_BASE64" | base64 -D > "$key"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait --timeout 30m \
+            --key "$key" --key-id "$KEY_ID" --issuer "$ISSUER" --output-format json > "$RUNNER_TEMP/result.json"
+          jq -e '.status == "Accepted"' "$RUNNER_TEMP/result.json"
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute "$APP"
+
+      - name: Sign and verify the update and feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: scripts/package-update.sh "$APP" dist
+
+      # gh creates a draft, uploads the three assets, then publishes it.
+      # The public tag points at the public repository's default branch.
+      - name: Publish binaries to the public repository
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --latest \
+            --title "Audio Recorder $GITHUB_REF_NAME" \
+            --notes "For Apple silicon on macOS 15 or later. Unzip and move Audio Recorder.app to Applications." \
+            dist/audio-recorder-*-macos-arm64.zip dist/appcast.xml dist/SHA256SUMS

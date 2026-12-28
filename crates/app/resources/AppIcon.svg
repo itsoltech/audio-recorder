@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#9ca2aa"/>
+      <stop offset=".26" stop-color="#51555a"/>
+      <stop offset=".74" stop-color="#303337"/>
+      <stop offset="1" stop-color="#111316"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#41454b"/>
+      <stop offset=".55" stop-color="#25272c"/>
+      <stop offset="1" stop-color="#17181b"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx=".46" cy=".2" r=".85">
+      <stop stop-color="#ff8570"/>
+      <stop offset=".5" stop-color="#ff493a"/>
+      <stop offset=".88" stop-color="#f62323"/>
+      <stop offset="1" stop-color="#be1419"/>
+    </radialGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#ffe799"/>
+      <stop offset="1" stop-color="#ff8808"/>
+    </linearGradient>
+    <linearGradient id="bezel" x2="0" y2="1">
+      <stop stop-color="#fcfaf3"/>
+      <stop offset=".53" stop-color="#ccc6bd"/>
+      <stop offset="1" stop-color="#958f89"/>
+    </linearGradient>
+    <path id="tile" d="M512 100H380C185 100 100 185 100 380V644C100 839 185 924 380 924H644C839 924 924 839 924 644V380C924 185 839 100 644 100Z"/>
+    <g id="wave" stroke-width="49" stroke-linecap="round">
+      <path d="M176 474v76M242 382v260M307 299v426"/>
+      <path d="M717 328v368M782 408v208M848 474v76"/>
+    </g>
+  </defs>
+  <use href="#tile" fill="#000" opacity=".17" y="12"/>
+  <use href="#tile" fill="url(#rim)"/>
+  <use href="#tile" fill="url(#panel)" transform="translate(7 5) scale(.986)"/>
+  <use href="#wave" stroke="#101114" stroke-width="59" y="5"/>
+  <use href="#wave" stroke="url(#light)"/>
+  <circle cx="512" cy="517" r="165" fill="#0f1013" stroke="#48494e" stroke-width="4"/>
+  <circle cx="512" cy="506" r="153" fill="url(#bezel)"/>
+  <circle cx="512" cy="506" r="130" fill="#541819"/>
+  <circle cx="512" cy="503" r="124" fill="url(#lamp)"/>
+  <path d="M420 437A115 115 0 0 1 601 434" fill="none" stroke="#ffb5a2" stroke-width="7" stroke-linecap="round" opacity=".65"/>
+</svg>

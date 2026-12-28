@@ -1,7 +1,7 @@
 //! Persistent state: application paths, settings, session files and the
 //! recordings index.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use ar_graph::{RecordChannels, RecordFormat, Session, SessionId};
@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub const APP_NAME: &str = "audio-recorder";
+pub const APP_NAME: &str = "Audio Recorder";
+/// Keep existing data, instance locks and recordings accessible across renames.
+const STORAGE_NAME: &str = "audio-recorder";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -22,10 +24,10 @@ pub struct Paths {
 
 impl Paths {
     pub fn detect() -> Self {
-        let dirs = directories::ProjectDirs::from("dev", APP_NAME, APP_NAME);
+        let dirs = directories::ProjectDirs::from("dev", STORAGE_NAME, STORAGE_NAME);
         let data = dirs
             .as_ref()
-            .map_or_else(|| std::env::temp_dir().join(APP_NAME), |d| d.data_dir().to_path_buf());
+            .map_or_else(|| std::env::temp_dir().join(STORAGE_NAME), |d| d.data_dir().to_path_buf());
         let music = directories::UserDirs::new()
             .and_then(|u| {
                 u.audio_dir()
@@ -37,7 +39,7 @@ impl Paths {
             sessions: data.join("sessions"),
             peaks: data.join("peaks"),
             logs: data.join("logs"),
-            default_recordings: music.join(APP_NAME),
+            default_recordings: music.join(STORAGE_NAME),
             data,
         };
         for d in [&p.data, &p.sessions, &p.peaks, &p.logs] {
@@ -64,9 +66,11 @@ pub fn acquire_instance_lock(paths: &Paths) -> Option<std::fs::File> {
 /// Writes through a temporary file and a rename, so a crash never leaves a
 /// half-written file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    // Export destinations may already have an unrelated file named *.tmp.
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    tmp.write_all(bytes)?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- settings
@@ -152,6 +156,46 @@ impl Settings {
 }
 
 // ---------------------------------------------------------------- sessions
+
+// File pickers can also select audio files. Bound the read before parsing JSON.
+const MAX_SESSION_BYTES: u64 = 4 * 1024 * 1024;
+
+fn check_session_size(bytes: u64) -> io::Result<()> {
+    if bytes > MAX_SESSION_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Session files must be 4 MiB or smaller"));
+    }
+    Ok(())
+}
+
+fn check_session(session: &Session) -> io::Result<()> {
+    if session.schema_version != ar_graph::SCHEMA_VERSION {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Unsupported session format"));
+    }
+    session
+        .validate_for_transfer()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Save the current in-memory graph, even if its automatic save is still pending.
+pub fn export_session(session: &Session, path: &Path) -> io::Result<()> {
+    check_session(session)?;
+    let json = session.to_json().map_err(io::Error::other)?;
+    check_session_size(json.len() as u64)?;
+    write_atomic(path, json.as_bytes())
+}
+
+/// Imported graphs must never reuse the IDs of local sessions or their takes.
+pub fn import_session(path: &Path) -> io::Result<Session> {
+    let file = std::fs::File::open(path)?;
+    check_session_size(file.metadata()?.len())?;
+    let mut json = String::new();
+    file.take(MAX_SESSION_BYTES + 1).read_to_string(&mut json)?;
+    check_session_size(json.len() as u64)?;
+    let session = Session::from_json(&json).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    check_session(&session)?;
+    let name = session.name.trim();
+    Ok(session.duplicate(if name.is_empty() { "Imported session" } else { name }))
+}
 
 pub struct SessionStore {
     dir: PathBuf,

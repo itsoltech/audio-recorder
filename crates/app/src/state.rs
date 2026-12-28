@@ -295,6 +295,16 @@ impl AppState {
         cx.notify();
     }
 
+    /// The file reader has already assigned fresh session and module IDs.
+    pub fn add_imported_session(&mut self, mut session: Session, cx: &mut Context<Self>) -> std::io::Result<SessionId> {
+        session.name = self.unique_name(&session.name);
+        self.store.save(&session)?;
+        let id = session.id;
+        self.sessions.push(session);
+        cx.notify();
+        Ok(id)
+    }
+
     pub fn rename_session(&mut self, id: SessionId, name: &str, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
         if name.is_empty() {
@@ -408,6 +418,10 @@ impl AppState {
         let Some(session) = self.session(id).cloned() else {
             return;
         };
+        #[cfg(sparkle)]
+        if !crate::updates::begin_session(cx) {
+            return;
+        }
         let opts = StartOptions {
             default_folder: self.settings.recordings_folder.clone(),
             local_offset: self.local_offset,
@@ -447,6 +461,8 @@ impl AppState {
                         &f.peaks,
                     );
                 }
+                #[cfg(sparkle)]
+                crate::updates::end_session(cx);
                 cx.notify();
             });
         })

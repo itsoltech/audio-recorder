@@ -672,7 +672,7 @@ impl TapStream {
         unsafe {
             desc.setPrivate(true);
             desc.setMuteBehavior(CATapMuteBehavior::Unmuted);
-            desc.setName(&NSString::from_str("audio-recorder tap"));
+            desc.setName(&NSString::from_str("Audio Recorder tap"));
         }
         let mut tap: AudioObjectID = 0;
         let status = {
@@ -702,7 +702,7 @@ impl TapStream {
             key(kAudioAggregateDeviceTapListKey),
         ];
         let mut values = vec![
-            ns_obj(NSString::from_str("audio-recorder tap")),
+            ns_obj(NSString::from_str("Audio Recorder tap")),
             ns_obj(NSString::from_str(&agg_uid)),
             ns_obj(NSNumber::new_bool(true)),
             ns_obj(NSNumber::new_bool(false)),

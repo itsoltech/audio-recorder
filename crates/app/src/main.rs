@@ -16,12 +16,15 @@ mod session_window;
 mod sessions_window;
 mod state;
 mod theme;
+mod transfer;
 mod ui;
+#[cfg(sparkle)]
+mod updates;
 mod wires;
 
 use std::sync::Mutex;
 
-use ar_library::{Paths, ThemePref};
+use ar_library::{APP_NAME, Paths, ThemePref};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
@@ -29,6 +32,8 @@ use crate::sessions_window::SessionsWindow;
 use crate::state::{AppState, GlobalAppState};
 
 actions!(audio_recorder, [Quit, NewSession, ShowSessions]);
+#[cfg(target_os = "macos")]
+actions!(audio_recorder, [About]);
 
 struct SessionsWindowHandle(Option<AnyWindowHandle>);
 
@@ -80,7 +85,7 @@ fn open_sessions_window(cx: &mut App) {
     let bar = sessions_window::BAR_H;
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Sessions".into()),
+            title: Some(format!("{APP_NAME} — Sessions").into()),
             appears_transparent: true,
             // Centered in the title bar.
             traffic_light_position: Some(point(px(14.), px((bar - 14.) / 2.))),
@@ -192,13 +197,29 @@ fn main() {
         });
         cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
         cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
+        #[cfg(sparkle)]
+        cx.on_action(updates::check);
+        #[cfg(target_os = "macos")]
+        cx.on_action(|_: &About, _| {
+            if let Some(main) = objc2::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(main).orderFrontStandardAboutPanel(None);
+            }
+        });
         cx.set_menus(vec![Menu {
-            name: "audio-recorder".into(),
+            name: APP_NAME.into(),
             items: vec![
+                #[cfg(target_os = "macos")]
+                MenuItem::action(format!("About {APP_NAME}"), About),
+                #[cfg(target_os = "macos")]
+                MenuItem::separator(),
+                #[cfg(sparkle)]
+                MenuItem::action("Check for Updates…", updates::CheckForUpdates),
+                #[cfg(sparkle)]
+                MenuItem::separator(),
                 MenuItem::action("New Session", NewSession),
                 MenuItem::action("Sessions", ShowSessions),
                 MenuItem::separator(),
-                MenuItem::action("Quit", Quit),
+                MenuItem::action(format!("Quit {APP_NAME}"), Quit),
             ],
             disabled: false,
         }]);
@@ -216,7 +237,7 @@ fn main() {
 }
 
 /// Development aid: records system audio for `secs` seconds, logs the result
-/// and quits. Run with `open -n --env AR_SELFTEST=5 target/debug/audio-recorder.app`.
+/// and quits. Run with `open -n --env AR_SELFTEST=5 "target/debug/Audio Recorder.app"`.
 /// `AR_SELFTEST_APP` records one application instead (a bundle id, or an
 /// executable name when it has no dot).
 fn selftest(secs: u64, cx: &mut App) {

@@ -199,6 +199,13 @@ impl Default for RecordFormat {
 }
 
 impl RecordFormat {
+    fn is_supported(self) -> bool {
+        match self {
+            Self::Wav { bits } | Self::Flac { bits } => matches!(bits, 16 | 24),
+            Self::Opus { bitrate_kbps } => (16..=256).contains(&bitrate_kbps),
+        }
+    }
+
     pub fn extension(&self) -> &'static str {
         match self {
             RecordFormat::Wav { .. } => "wav",
@@ -251,6 +258,44 @@ impl Default for RecorderParams {
             channels: RecordChannels::Stereo,
             folder: None,
             name_template: DEFAULT_NAME_TEMPLATE.to_string(),
+        }
+    }
+}
+
+impl crate::BlockKind {
+    /// Values outside the inspector's ranges cannot be produced by the editor.
+    pub(super) fn valid_params(&self) -> bool {
+        match self {
+            Self::Application(_) | Self::SystemAudio | Self::Meter | Self::OutputDevice(_) => true,
+            Self::InputDevice(p) => match p.channels {
+                ChannelSel::Stereo { first } => first.checked_add(2).is_some(),
+                ChannelSel::Mono { channel } => channel.checked_add(1).is_some(),
+            },
+            Self::Volume(p) => (VolumeParams::MIN_DB..=VolumeParams::MAX_DB).contains(&p.gain_db),
+            Self::Limiter(p) => {
+                (-30.0..=0.0).contains(&p.threshold_db)
+                    && (1.0..=1000.0).contains(&p.release_ms)
+                    && (-12.0..=0.0).contains(&p.ceiling_db)
+            }
+            Self::Compressor(p) => {
+                (-60.0..=0.0).contains(&p.threshold_db)
+                    && (1.0..=20.0).contains(&p.ratio)
+                    && (0.1..=200.0).contains(&p.attack_ms)
+                    && (5.0..=2000.0).contains(&p.release_ms)
+                    && (0.0..=24.0).contains(&p.makeup_db)
+            }
+            Self::Eq5(p) => p.bands.iter().all(|b| {
+                (20.0..=20_000.0).contains(&b.freq_hz)
+                    && (-24.0..=24.0).contains(&b.gain_db)
+                    && (0.1..=10.0).contains(&b.q)
+            }),
+            Self::SpeechDenoise(p) => (0.0..=1.0).contains(&p.strength),
+            Self::Recorder(p) => {
+                p.format.is_supported()
+                    && p.folder
+                        .as_ref()
+                        .is_none_or(|path| path.is_absolute() && !path.as_os_str().as_encoded_bytes().contains(&0))
+            }
         }
     }
 }

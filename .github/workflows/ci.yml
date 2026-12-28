@@ -4,14 +4,40 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  destination:
+    name: Verify the public download repository (read only)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check public visibility, README and update settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ vars.RELEASE_REPO }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]
+          [[ "$RELEASE_REPO" != "$GITHUB_REPOSITORY" ]]
+          [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+          [[ "$(gh api "repos/$RELEASE_REPO" --jq .visibility)" == public ]]
+          gh api --silent "repos/$RELEASE_REPO/readme"
+
   check:
     name: Format, licenses, clippy and tests (macOS)
     runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # The packaging test compresses and signs the debug binary twice.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml selects the toolchain, rustfmt and clippy; rustup
@@ -30,3 +56,5 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Test macOS update packaging with disposable keys
+        run: scripts/test-updates.sh

@@ -1,4 +1,4 @@
-audio-recorder
+Audio Recorder
 Copyright (c) 2026 Damian Plewa
 
 Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE)
@@ -39,6 +39,9 @@ Permanent Marker font
 
 
 Dependencies
+
+Update-enabled macOS bundles include Sparkle (https://sparkle-project.org).
+Its MIT license and third-party notices are in Resources/Licenses/Sparkle.txt.
 
 Builds of the application also contain the Rust crates listed in
 Cargo.lock, each under the license stated in its own package. Two of

@@ -1,13 +1,13 @@
-# audio-recorder
+# Audio Recorder
 
 A desktop app that captures audio from single applications, from
 everything the system plays and from input devices, sends it through a
 graph of processing modules and records it to files. It is written in
 Rust with [GPUI](https://www.gpui.rs) and [gpui-kit](https://crates.io/crates/gpui-kit).
 
-The project is in early development and has no releases yet. macOS 15 and
-later is the only supported platform. Windows (WASAPI process loopback)
-and Linux (PipeWire) backends are planned.
+The project is in early development. Release builds target Apple silicon
+on macOS 15 or later. Windows (WASAPI process loopback) and Linux (PipeWire)
+backends are planned.
 
 ## What it does
 
@@ -31,7 +31,35 @@ takes with a waveform and playback. When an application in a session
 starts using the microphone, for example for a call, the app suggests
 starting the recording, and stopping it when the call ends.
 
-The app makes no network connections.
+## Sharing a session
+
+In **Sessions**, open the **…** menu on a session and choose **Export session…**.
+You can also use the file button in the editor while a session is running.
+The JSON file contains the current modules, positions, connections, names and
+parameters. It can include app and device names and custom recording folder
+paths. It excludes audio, the takes library and global settings.
+
+Click **Import…** next to **New session** to open a JSON file as a new,
+stopped session. Session files can be up to 4 MiB. Repeated imports get
+numbered names and independent IDs.
+For sessions with custom recording folders, choose between those paths and
+your default folder. Check device selections when moving to another Mac.
+
+## Installation and updates
+
+After the first public release, download the macOS ZIP from
+[GitHub Releases](https://github.com/nixuuu/audio-recorder-releases/releases/latest),
+unzip it and move `Audio Recorder.app` to Applications.
+
+Choose **Audio Recorder → Check for Updates…** to check for a new version
+and install it with Sparkle. Stop all sessions first and wait for the last
+take to finish saving. If you start recording during a download, the app
+will postpone the restart.
+
+The app contacts GitHub for updates only when you request a check.
+Recordings and session data stay on your Mac. Local builds omit the update
+menu unless configured with a public key and release repository.
+See [Publishing macOS releases](docs/releases.md) for setup and local tests.
 
 ## Requirements
 
@@ -44,10 +72,16 @@ The app makes no network connections.
 ## Build and run
 
 ```sh
-scripts/bundle-macos.sh debug    # target/debug/audio-recorder.app
-scripts/bundle-macos.sh          # target/release/audio-recorder.app
-open target/debug/audio-recorder.app
+scripts/bundle-macos.sh debug    # target/debug/Audio Recorder.app
+scripts/bundle-macos.sh          # target/release/Audio Recorder.app
+open "target/debug/Audio Recorder.app"
 ```
+
+Edit `crates/app/resources/AppIcon.icon` in Apple Icon Composer. With Xcode
+26 or newer selected, the bundle script compiles the Liquid Glass icon for
+macOS 26 and later and generates a matching `.icns` for macOS 15. Local
+builds with older Xcode or just the Command Line Tools use the static
+`AppIcon.svg` instead.
 
 Start the app from the bundle rather than with `cargo run`: macOS grants
 audio permissions to a signed bundle whose `Info.plist` explains why it
@@ -70,7 +104,7 @@ On first use macOS asks for two permissions:
 | Recordings | `~/Music/audio-recorder/`, or the folder set in settings or on a File Recorder |
 
 Logs rotate at 10 MB, keeping five older files. `RUST_LOG` sets the log level,
-for example `open --env RUST_LOG=debug target/debug/audio-recorder.app`.
+for example `open --env RUST_LOG=debug "target/debug/Audio Recorder.app"`.
 
 ## Development
 
@@ -105,8 +139,8 @@ A self-test records system audio for a few seconds into
 records one application instead, given by bundle id or executable name.
 
 ```sh
-open -n --env AR_SELFTEST=5 target/debug/audio-recorder.app
-open -n --env AR_SELFTEST=5 --env AR_SELFTEST_APP=com.apple.Music target/debug/audio-recorder.app
+open -n --env AR_SELFTEST=5 "target/debug/Audio Recorder.app"
+open -n --env AR_SELFTEST=5 --env AR_SELFTEST_APP=com.apple.Music "target/debug/Audio Recorder.app"
 ```
 
 ## Workspace

@@ -328,7 +328,7 @@ impl SessionsWindow {
     }
 
     /// Title, how many sessions there are and run, settings and New session.
-    fn render_bar(cards: &[Card], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_bar(cards: &[Card], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let running = cards.iter().filter(|c| c.running).count();
@@ -342,7 +342,9 @@ impl SessionsWindow {
                     .flex_1()
                     .gap(px(10.))
                     .child(Title::new("Sessions"))
-                    .when(!cards.is_empty(), |d| d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm()))
+                    .when(!cards.is_empty() && (running == 0 || window.viewport_size().width >= px(620.)), |d| {
+                        d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm())
+                    })
                     .when(running > 0, |d| {
                         d.child(
                             h_flex()
@@ -359,6 +361,12 @@ impl SessionsWindow {
                             .ghost()
                             .tooltip("Settings")
                             .on_click(|_, window, cx| Self::settings(window, cx)),
+                    )
+                    .child(
+                        key_button("import", "Import…", Lucide::FolderOpen, false, cx)
+                            .tooltip(|window, cx| Tooltip::new("Import session from JSON").build(window, cx))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(|_, window, cx| crate::transfer::import(window, cx)),
                     )
                     .child(
                         key_button("new", "New session", IconName::Plus, true, cx)
@@ -551,6 +559,12 @@ fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
             })
             .key("d", "D"),
         )
+        .entry(
+            MenuEntry::new("Export session…", Lucide::FileDown, move |window, cx| {
+                crate::transfer::export(id, window, cx);
+            })
+            .key("e", "E"),
+        )
         .separator()
         .entry(
             MenuEntry::new("Delete…", IconName::Delete, move |window, cx| SessionsWindow::delete(id, window, cx))
@@ -561,7 +575,7 @@ fn session_menu(id: SessionId, cx: &mut App) -> ConsoleMenu {
 }
 
 impl Render for SessionsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let (ids, errors) = {
@@ -569,7 +583,7 @@ impl Render for SessionsWindow {
             (s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), s.load_errors.clone())
         };
         let cards: Vec<Card> = ids.iter().filter_map(|id| card(*id, cx)).collect();
-        let bar = Self::render_bar(&cards, cx).into_any_element();
+        let bar = Self::render_bar(&cards, window, cx).into_any_element();
         let body = if cards.is_empty() {
             Self::render_empty(cx).into_any_element()
         } else {

@@ -19,6 +19,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "fold-vertical",
     "focus",
     "circle-dot",
+    "file-down",
     "gauge",
     "magnet",
     "maximize-2",

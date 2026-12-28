@@ -126,6 +126,10 @@ pub struct Session {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GraphError {
+    #[error("Two modules have the same ID")]
+    DuplicateBlock,
+    #[error("Invalid module position or parameters for {0}")]
+    InvalidModule(&'static str),
     #[error("A module cannot be connected to itself")]
     SelfConnection,
     #[error("These modules are already connected")]
@@ -188,11 +192,8 @@ impl Session {
         self.connections.retain(|c| c.from != id && c.to != id);
     }
 
-    pub fn can_connect(&self, from: BlockId, to: BlockId) -> Result<(), GraphError> {
-        let (Some(a), Some(b)) = (self.block(from), self.block(to)) else {
-            return Err(GraphError::UnknownBlock);
-        };
-        if from == to {
+    fn check_endpoints(a: &Block, b: &Block) -> Result<(), GraphError> {
+        if a.id == b.id {
             return Err(GraphError::SelfConnection);
         }
         if !a.kind.role().has_output() {
@@ -201,6 +202,14 @@ impl Session {
         if !b.kind.role().has_input() {
             return Err(GraphError::IntoSource);
         }
+        Ok(())
+    }
+
+    pub fn can_connect(&self, from: BlockId, to: BlockId) -> Result<(), GraphError> {
+        let (Some(a), Some(b)) = (self.block(from), self.block(to)) else {
+            return Err(GraphError::UnknownBlock);
+        };
+        Self::check_endpoints(a, b)?;
         if self.connections.contains(&Connection { from, to }) {
             return Err(GraphError::Duplicate);
         }
@@ -254,8 +263,10 @@ impl Session {
     /// Blocks ordered so that every block comes after all of its inputs.
     pub fn topo_order(&self) -> Vec<BlockId> {
         let mut indegree: HashMap<BlockId, usize> = self.blocks.iter().map(|b| (b.id, 0)).collect();
+        let mut outputs: HashMap<BlockId, Vec<BlockId>> = HashMap::new();
         for c in &self.connections {
             *indegree.entry(c.to).or_default() += 1;
+            outputs.entry(c.from).or_default().push(c.to);
         }
         let mut queue: VecDeque<BlockId> = self
             .blocks
@@ -266,7 +277,7 @@ impl Session {
         let mut order = Vec::with_capacity(self.blocks.len());
         while let Some(id) = queue.pop_front() {
             order.push(id);
-            for next in self.outputs_of(id) {
+            for next in outputs.remove(&id).unwrap_or_default() {
                 let d = indegree.get_mut(&next).expect("connection to known block");
                 *d -= 1;
                 if *d == 0 {
@@ -275,6 +286,34 @@ impl Session {
             }
         }
         order
+    }
+
+    /// Validate external graphs before remapping IDs. Keep this separate
+    /// from loading local sessions saved by older versions of the editor.
+    pub fn validate_for_transfer(&self) -> Result<(), GraphError> {
+        let mut blocks = HashMap::with_capacity(self.blocks.len());
+        for b in &self.blocks {
+            if blocks.insert(b.id, b).is_some() {
+                return Err(GraphError::DuplicateBlock);
+            }
+            if !b.position.into_iter().all(f32::is_finite) || !b.kind.valid_params() {
+                return Err(GraphError::InvalidModule(b.kind.title()));
+            }
+        }
+        let mut edges = HashSet::with_capacity(self.connections.len());
+        for edge in &self.connections {
+            let (Some(a), Some(b)) = (blocks.get(&edge.from), blocks.get(&edge.to)) else {
+                return Err(GraphError::UnknownBlock);
+            };
+            Self::check_endpoints(a, b)?;
+            if !edges.insert(edge) {
+                return Err(GraphError::Duplicate);
+            }
+        }
+        if self.topo_order().len() != self.blocks.len() {
+            return Err(GraphError::Cycle);
+        }
+        Ok(())
     }
 
     /// Copy of the graph and parameters with fresh ids. Recordings are not

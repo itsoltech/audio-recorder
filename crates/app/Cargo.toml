@@ -25,10 +25,13 @@ tracing-subscriber.workspace = true
 file-rotate.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Only to turn off the system shadow of the call suggestion window.
+# Native About panel and call suggestion window shadow.
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"
 raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
 
 [lints]
 workspace = true

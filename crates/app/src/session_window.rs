@@ -301,6 +301,11 @@ impl SessionWindow {
                     )
                     .child(div().flex_1())
                     .when(running, |d| d.child(Hint::new("Connections are locked while the session runs")))
+                    .child(
+                        toggle("export", Icon::new(Lucide::FileDown), false, "Export session…").on_click(
+                            cx.listener(|this, _, window, cx| crate::transfer::export(this.session, window, cx)),
+                        ),
+                    )
                     .child(toggle("takes-toggle", Icon::new(Lucide::CassetteTape), self.takes_open, "Takes").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.set_takes(!this.takes_open, cx);
