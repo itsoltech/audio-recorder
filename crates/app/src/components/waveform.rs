@@ -17,6 +17,7 @@ type OnSeek = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub struct Waveform {
     id: ElementId,
     peaks: Arc<Vec<(f32, f32)>>,
+    viewport: (f32, f32),
     progress: Option<f32>,
     color: Hsla,
     played_color: Hsla,
@@ -29,6 +30,7 @@ impl Waveform {
         Self {
             id: id.into(),
             peaks,
+            viewport: (0.0, 1.0),
             progress: None,
             color: white(),
             played_color: white(),
@@ -46,6 +48,14 @@ impl Waveform {
     pub fn colors(mut self, color: Hsla, played: Hsla) -> Self {
         self.color = color;
         self.played_color = played;
+        self
+    }
+
+    /// Show a subrange of the take. Progress and seeks still use the full duration.
+    pub fn viewport(mut self, start: f32, end: f32) -> Self {
+        if start >= 0.0 && end <= 1.0 && start < end {
+            self.viewport = (start, end);
+        }
         self
     }
 
@@ -69,6 +79,7 @@ impl RenderOnce for Waveform {
         let Self {
             id,
             peaks,
+            viewport: (start, end),
             progress,
             color,
             played_color,
@@ -83,7 +94,7 @@ impl RenderOnce for Waveform {
                     .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                         let Some(b) = bounds_cell.get() else { return };
                         let frac = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width)).clamp(0.0, 1.0);
-                        f(frac, window, cx);
+                        f(start + frac * (end - start), window, cx);
                     })
             })
             .child(
@@ -93,7 +104,8 @@ impl RenderOnce for Waveform {
                         bounds
                     },
                     move |_, bounds, window, _| {
-                        paint(&peaks, progress, color, played_color, bounds, window);
+                        let position = progress.map(|p| (p - start) / (end - start));
+                        paint(&peaks, (start, end), position, color, played_color, bounds, window);
                     },
                 )
                 .size_full(),
@@ -107,6 +119,7 @@ impl RenderOnce for Waveform {
 )]
 fn paint(
     peaks: &[(f32, f32)],
+    viewport: (f32, f32),
     progress: Option<f32>,
     color: Hsla,
     played_color: Hsla,
@@ -120,11 +133,15 @@ fn paint(
     if peaks.is_empty() {
         window.paint_quad(fill(Bounds::new(point(bounds.origin.x, px(mid)), size(bounds.size.width, px(1.))), color));
     } else {
+        // Keep partial peaks at the edges proportional when zoomed in.
+        let (start, end) = viewport;
+        let index = |col: usize| {
+            let fraction = start + (end - start) * (col as f32 / cols as f32);
+            (fraction * peaks.len() as f32) as usize
+        };
         for c in 0..cols {
-            let a = c * peaks.len() / cols.max(1);
-            let b = ((c + 1) * peaks.len() / cols.max(1))
-                .max(a + 1)
-                .min(peaks.len());
+            let a = index(c).min(peaks.len() - 1);
+            let b = index(c + 1).max(a + 1).min(peaks.len());
             let (lo, hi) = peaks[a..b]
                 .iter()
                 .fold((0.0f32, 0.0f32), |acc, p| (acc.0.min(p.0), acc.1.max(p.1)));
@@ -138,8 +155,8 @@ fn paint(
             ));
         }
     }
-    if let Some(p) = progress {
-        let x = f32::from(bounds.origin.x) + p * w;
+    if let Some(p) = progress.filter(|p| (0.0..=1.0).contains(p)) {
+        let x = f32::from(bounds.origin.x) + (p * w).min(w - 1.5);
         window.paint_quad(fill(
             Bounds::new(point(px(x), bounds.origin.y), size(px(1.5), bounds.size.height)),
             played_color,

@@ -59,6 +59,26 @@ pub struct StartOptions {
     pub local_offset: time::UtcOffset,
 }
 
+/// Only include applications that actually feed this output. A session can
+/// write several independent tracks at once.
+fn recorder_apps(session: &Session, recorder: BlockId) -> Vec<String> {
+    let mut pending = session.inputs_of(recorder);
+    let mut seen = std::collections::HashSet::new();
+    let mut names = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(BlockKind::Application(params)) = session.block(id).map(|b| &b.kind)
+            && let Some(app) = &params.app
+        {
+            names.insert(app.display_name.clone());
+        }
+        pending.extend(session.inputs_of(id));
+    }
+    names.into_iter().collect()
+}
+
 impl SessionRuntime {
     pub fn start(session: &Session, opts: &StartOptions) -> Self {
         let mut blocks = HashMap::new();
@@ -132,6 +152,7 @@ impl SessionRuntime {
                             id: Uuid::new_v4(),
                             session_id: session.id,
                             session_name: session.name.clone(),
+                            applications: recorder_apps(session, block.id),
                             path: path.clone(),
                             format: p.format,
                             channels: p.channels,
@@ -417,6 +438,32 @@ mod tests {
     use ar_graph::{RecordFormat, RecorderParams};
 
     use super::*;
+
+    #[test]
+    fn application_metadata_follows_the_recorded_path() {
+        let mut session = Session::new("Interview");
+        let mut app = |name: &str| {
+            session.add_block(
+                BlockKind::Application(ar_graph::ApplicationParams {
+                    app: Some(AppRef {
+                        display_name: name.into(),
+                        ..Default::default()
+                    }),
+                }),
+                [0.; 2],
+            )
+        };
+        let call = app("Call");
+        let music = app("Music");
+        let level = session.add_block(BlockKind::Meter, [0.; 2]);
+        let first = session.add_block(BlockKind::Recorder(RecorderParams::default()), [0.; 2]);
+        let mix = session.add_block(BlockKind::Recorder(RecorderParams::default()), [0.; 2]);
+        for (src, dst) in [(call, level), (level, first), (level, mix), (music, mix)] {
+            session.connect(src, dst).expect("valid connection");
+        }
+        assert_eq!(recorder_apps(&session, first), ["Call"]);
+        assert_eq!(recorder_apps(&session, mix), ["Call", "Music"]);
+    }
 
     #[test]
     fn stopping_while_paused_finalizes_one_take_after_resume() {

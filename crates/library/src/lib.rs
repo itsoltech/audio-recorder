@@ -1,6 +1,7 @@
 //! Persistent state: application paths, settings, session files and the
 //! recordings index.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -273,6 +274,45 @@ pub enum RecordingStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    pub at_ms: u64,
+    pub note: String,
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingMetadata {
+    pub favorite: bool,
+    pub tags: Vec<String>,
+    pub markers: Vec<Marker>,
+    pub session_name: String,
+    pub applications: Vec<String>,
+}
+
+impl RecordingMetadata {
+    fn normalize(&mut self, duration_ms: Option<u64>) {
+        // Keep the first spelling and the order in which the user added tags.
+        let mut seen = BTreeSet::new();
+        self.tags.retain_mut(|tag| {
+            let trimmed = tag.trim();
+            if trimmed.is_empty() || !seen.insert(trimmed.to_lowercase()) {
+                return false;
+            }
+            if trimmed.len() != tag.len() {
+                *tag = trimmed.to_owned();
+            }
+            true
+        });
+        if let Some(duration) = duration_ms {
+            for marker in &mut self.markers {
+                marker.at_ms = marker.at_ms.min(duration);
+            }
+        }
+        self.markers.sort_by_key(|marker| marker.at_ms);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordingEntry {
     pub id: Uuid,
     pub session_id: SessionId,
@@ -285,6 +325,8 @@ pub struct RecordingEntry {
     pub status: RecordingStatus,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub metadata: RecordingMetadata,
 }
 
 impl RecordingEntry {
@@ -301,9 +343,9 @@ impl RecordingEntry {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct IndexFile {
+struct IndexFile<'a> {
     schema_version: u32,
-    items: Vec<RecordingEntry>,
+    items: Cow<'a, [RecordingEntry]>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -330,7 +372,7 @@ impl Library {
         let items = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<IndexFile>(&b).ok())
-            .map(|f| f.items)
+            .map(|f| f.items.into_owned())
             .unwrap_or_default();
         Self {
             file,
@@ -340,18 +382,36 @@ impl Library {
     }
 
     pub fn save(&self) {
+        if let Err(e) = self.try_save() {
+            tracing::error!("saving recordings index: {e}");
+        }
+    }
+
+    fn try_save(&self) -> io::Result<()> {
         let index = IndexFile {
             schema_version: 1,
-            items: self.items.clone(),
+            items: Cow::Borrowed(&self.items),
         };
-        match serde_json::to_vec_pretty(&index) {
-            Ok(b) => {
-                if let Err(e) = write_atomic(&self.file, &b) {
-                    tracing::error!("saving recordings index: {e}");
-                }
-            }
-            Err(e) => tracing::error!("encoding recordings index: {e}"),
+        write_atomic(&self.file, &serde_json::to_vec_pretty(&index).map_err(io::Error::other)?)
+    }
+
+    /// Commit an edit to the index atomically, restoring the previous metadata on failure.
+    pub fn update_metadata(&mut self, id: Uuid, edit: impl FnOnce(&mut RecordingMetadata)) -> Result<(), LibraryError> {
+        let i = self
+            .items
+            .iter()
+            .position(|r| r.id == id)
+            .ok_or(LibraryError::Missing)?;
+        let entry = &mut self.items[i];
+        let mut metadata = entry.metadata.clone();
+        edit(&mut metadata);
+        metadata.normalize(entry.duration_ms);
+        let previous = std::mem::replace(&mut entry.metadata, metadata);
+        if let Err(e) = self.try_save() {
+            self.items[i].metadata = previous;
+            return Err(e.into());
         }
+        Ok(())
     }
 
     pub fn get(&self, id: Uuid) -> Option<&RecordingEntry> {
@@ -373,7 +433,8 @@ impl Library {
         v
     }
 
-    pub fn add(&mut self, entry: RecordingEntry, peaks: &[(f32, f32)]) {
+    pub fn add(&mut self, mut entry: RecordingEntry, peaks: &[(f32, f32)]) {
+        entry.metadata.normalize(entry.duration_ms);
         if !peaks.is_empty() {
             self.save_peaks(entry.id, peaks);
         }
@@ -417,6 +478,7 @@ impl Library {
     pub fn set_duration(&mut self, id: Uuid, duration_ms: u64) {
         if let Some(r) = self.get_mut(id) {
             r.duration_ms = Some(duration_ms);
+            r.metadata.normalize(r.duration_ms);
             self.save();
         }
     }
@@ -459,19 +521,24 @@ impl Library {
         Ok(())
     }
 
-    /// Removes entries of a deleted session; files stay on disk.
-    pub fn forget_session(&mut self, session: SessionId) {
-        let ids: Vec<Uuid> = self
-            .items
-            .iter()
-            .filter(|r| r.session_id == session)
-            .map(|r| r.id)
-            .collect();
-        for id in ids {
-            let _ = std::fs::remove_file(self.peaks_file(id));
+    /// Keep a searchable name for each take when its session is deleted,
+    /// including recordings from indexes predating the library window.
+    pub fn retain_session_takes(&mut self, session: SessionId, name: &str) -> io::Result<()> {
+        let mut previous = Vec::new();
+        for (i, entry) in self.items.iter_mut().enumerate() {
+            if entry.session_id == session && entry.metadata.session_name != name {
+                previous.push((i, std::mem::replace(&mut entry.metadata.session_name, name.to_owned())));
+            }
         }
-        self.items.retain(|r| r.session_id != session);
-        self.save();
+        if !previous.is_empty()
+            && let Err(error) = self.try_save()
+        {
+            for (i, old) in previous {
+                self.items[i].metadata.session_name = old;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Folders that may contain recordings, for crash recovery.

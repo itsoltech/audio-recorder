@@ -121,6 +121,7 @@ static NSImage *symbol(NSString *name) {
     }
     [menu addItem:[NSMenuItem separatorItem]];
     [self add:@"Open Audio Recorder" icon:@"rectangle.on.rectangle" to:menu action:@"open" key:nil];
+    [self add:@"Recordings Library" icon:@"music.note.list" to:menu action:@"library" key:nil];
     [self add:@"Open Recordings Folder" icon:@"folder" to:menu action:@"folder" key:nil];
     NSMenuItem *shortcut = [self add:@"Open Menu with ⌃⌥⌘R" icon:nil to:menu action:@"shortcut" key:nil];
     shortcut.state = self.shortcut ? NSControlStateValueOn : NSControlStateValueOff;

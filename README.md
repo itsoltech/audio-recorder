@@ -54,6 +54,32 @@ Closing the windows leaves sessions running.
 Enable **Open Menu with ⌃⌥⌘R** to open the menu from another app with
 Control–Option–Command–R. The shortcut is off by default.
 
+## Recordings library
+
+Press **⌘L** on macOS, click **Library** in Sessions or choose **Recordings
+Library** from the menu bar. Right-click a take in a session and choose
+**Open in Library** to jump to it.
+
+Search across titles, sessions, tags, marker notes and recorded application
+names. Use the star to save a favorite. The **…** menu lets you rename the
+file, edit comma-separated tags, open its session or reveal it in Finder.
+Group by date, session or application and sort by time, title, length or size.
+Application names are captured for each recorder from version 0.3.0 onward.
+Older takes without this information appear under **Other sources**.
+
+- Select a take with a click or the arrow keys. Double-click or press Space
+  in the list to play or pause. Click the waveform to seek or jump by 5 seconds.
+- Adjust speed from 0.5× to 2× in 0.25× steps. Speed also changes pitch.
+  Click the speed value to reset it.
+- Set **A** at the start of a passage and **B** at the end. Use **×** to
+  clear the loop. Zoom up to 64× and scroll across the waveform to pan.
+- Click **+ Marker** to mark the current position. Use the pencil to add a
+  note and click a numbered flag to jump back to it.
+
+Deleting a session keeps its takes in the library. Tags, markers and favorites
+are stored locally in the recordings index. Reconnect external drives and
+return to the library to refresh missing files.
+
 ## Sharing a session
 
 In **Sessions**, open the **…** menu on a session and choose **Export session…**.

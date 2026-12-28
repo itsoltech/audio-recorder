@@ -74,6 +74,7 @@ fn main() {
             id: uuid::Uuid::new_v4(),
             session_id: session.id,
             session_name: "smoke".into(),
+            applications: Vec::new(),
             path: path.clone(),
             format,
             channels: RecordChannels::Stereo,

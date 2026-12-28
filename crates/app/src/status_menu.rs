@@ -126,6 +126,7 @@ fn dispatch(action: &str, key: &str, cx: &mut App) {
             cx.activate(true);
             crate::open_sessions_window(cx);
         }
+        "library" => crate::library_window::open(cx),
         "folder" => {
             let path = &state.read(cx).settings.recordings_folder;
             match std::fs::create_dir_all(path) {

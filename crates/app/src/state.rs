@@ -6,7 +6,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use ar_graph::{BlockId, BlockKind, GraphError, Session, SessionId};
-use ar_library::{Library, Paths, RecordingEntry, RecordingStatus, SessionStore, Settings};
+use ar_library::{Library, Paths, RecordingEntry, RecordingMetadata, RecordingStatus, SessionStore, Settings};
 use ar_recorder::FinishedRecording;
 use gpui_kit::*;
 
@@ -104,6 +104,11 @@ impl AppState {
                     duration_ms: r.duration_ms,
                     format: r.journal.format,
                     channels: r.journal.channels,
+                    metadata: RecordingMetadata {
+                        session_name: r.journal.session_name,
+                        applications: r.journal.applications,
+                        ..Default::default()
+                    },
                     status: RecordingStatus::Recovered,
                     error: None,
                 },
@@ -334,6 +339,15 @@ impl AppState {
         if self.is_running(id) || self.finishing.contains_key(&id) {
             return;
         }
+        let Some(session) = self.sessions.iter().find(|s| s.id == id) else { return };
+        if let Err(e) = self.library.retain_session_takes(id, &session.name) {
+            Self::notice(None, format!("Could not preserve recording details: {e}"), cx);
+            return;
+        }
+        if let Err(e) = self.store.delete(id) {
+            Self::notice(None, format!("Could not delete session file: {e}"), cx);
+            return;
+        }
         if let Some(w) = self.windows.remove(&id) {
             let _ = w.update(cx, |_, window, _| window.remove_window());
         }
@@ -343,10 +357,6 @@ impl AppState {
             self.save_settings(cx);
         }
         self.dirty.remove(&id);
-        self.library.forget_session(id);
-        if let Err(e) = self.store.delete(id) {
-            Self::notice(None, format!("Could not delete session file: {e}"), cx);
-        }
         cx.notify();
     }
 
@@ -497,6 +507,11 @@ impl AppState {
                 duration_ms: Some(f.duration_ms),
                 format: f.format,
                 channels: f.channels,
+                metadata: RecordingMetadata {
+                    session_name: f.session_name,
+                    applications: f.applications,
+                    ..Default::default()
+                },
                 status: RecordingStatus::Complete,
                 error: f.error,
             },

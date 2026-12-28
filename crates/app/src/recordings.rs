@@ -255,6 +255,14 @@ fn delete_take(entry: &RecordingEntry, window: &mut Window, cx: &mut App) {
 
 /// Right-click menu of a take, in the list and on the drawer chips.
 pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
+    build_menu(entry, false, cx)
+}
+
+pub fn library_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
+    build_menu(entry, true, cx)
+}
+
+fn build_menu(entry: &RecordingEntry, in_library: bool, cx: &mut App) -> ConsoleMenu {
     let id = entry.id;
     let missing = entry.is_missing();
     let playing = AppState::global(cx).read(cx).player.is_playing(id);
@@ -271,40 +279,62 @@ pub fn take_menu(entry: &RecordingEntry, cx: &mut App) -> ConsoleMenu {
     }
     let (play_path, reveal_path) = (entry.path.clone(), entry.path.clone());
     let (to_rename, to_delete) = (entry.clone(), entry.clone());
-    ConsoleMenu::new(entry.title(), Some(detail.join(" · ").into()), cx)
-        .entry(
-            MenuEntry::new(
-                if playing { "Pause" } else { "Play" },
-                if playing { IconName::Pause } else { IconName::Play },
-                move |window, cx| toggle_play(id, &play_path, window, cx),
-            )
-            .key("p", "P")
-            .disabled(missing),
-        )
-        .entry(
-            MenuEntry::new(REVEAL, IconName::FolderOpen, move |_, cx| cx.reveal_path(&reveal_path))
-                .key("f", "F")
-                .disabled(missing),
-        )
-        .entry(
-            MenuEntry::new("Rename…", assets::IconName::Pencil, move |window, cx| {
-                rename_take(&to_rename, window, cx);
+    let session = entry.session_id;
+    let menu = ConsoleMenu::new(entry.title(), Some(detail.join(" · ").into()), cx);
+    let menu = if in_library {
+        menu.entry(
+            MenuEntry::new("Edit tags…", assets::IconName::Pencil, move |w, cx| {
+                crate::library_window::edit_tags(id, w, cx);
             })
-            .key("r", "R")
-            .disabled(missing),
+            .key("t", "T"),
         )
-        .separator()
-        .entry(
-            MenuEntry::new("Move to Trash…", IconName::Delete, move |window, cx| {
-                delete_take(&to_delete, window, cx);
+    } else {
+        menu.entry(
+            MenuEntry::new("Open in Library", assets::IconName::CassetteTape, move |_, cx| {
+                cx.defer(move |cx| crate::library_window::show(Some(id), cx));
             })
-            .key("backspace", "⌫")
-            .danger(),
+            .key("l", "L"),
         )
+    };
+    menu.entry(
+        MenuEntry::new("Open session", IconName::ExternalLink, move |_, cx| {
+            cx.defer(move |cx| crate::session_window::open_session_window(session, cx));
+        })
+        .disabled(AppState::global(cx).read(cx).session(session).is_none()),
+    )
+    .entry(
+        MenuEntry::new(
+            if playing { "Pause" } else { "Play" },
+            if playing { IconName::Pause } else { IconName::Play },
+            move |window, cx| toggle_play(id, &play_path, window, cx),
+        )
+        .key("p", "P")
+        .disabled(missing),
+    )
+    .entry(
+        MenuEntry::new(REVEAL, IconName::FolderOpen, move |_, cx| cx.reveal_path(&reveal_path))
+            .key("f", "F")
+            .disabled(missing),
+    )
+    .entry(
+        MenuEntry::new("Rename…", assets::IconName::Pencil, move |window, cx| {
+            rename_take(&to_rename, window, cx);
+        })
+        .key("r", "R")
+        .disabled(missing),
+    )
+    .separator()
+    .entry(
+        MenuEntry::new("Move to Trash…", IconName::Delete, move |window, cx| {
+            delete_take(&to_delete, window, cx);
+        })
+        .key("backspace", "⌫")
+        .danger(),
+    )
 }
 
 /// Starts or pauses playback of a take.
-fn toggle_play(id: Uuid, path: &std::path::Path, window: &mut Window, cx: &mut App) {
+pub fn toggle_play(id: Uuid, path: &std::path::Path, window: &mut Window, cx: &mut App) {
     let res = AppState::global(cx).update(cx, |s, cx| {
         let r = s.player.toggle(id, path);
         cx.notify();

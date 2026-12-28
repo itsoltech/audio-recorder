@@ -247,14 +247,10 @@ impl SessionsWindow {
     }
 
     fn delete(id: SessionId, window: &mut Window, cx: &mut App) {
-        let (name, folder) = {
-            let s = AppState::global(cx).read(cx);
-            (
-                s.session(id).map(|s| s.name.clone()).unwrap_or_default(),
-                s.settings.recordings_folder.display().to_string(),
-            )
-        };
-        let message = format!("Delete session “{name}”? Its takes stay on disk in {folder}.");
+        let state = AppState::global(cx);
+        let Some(session) = state.read(cx).session(id) else { return };
+        let message =
+            format!("Delete session “{}”? Its takes will stay in the Recordings library and on disk.", session.name);
         dialogs::confirm(window, cx, "Delete session", message, "Delete", move |_, cx| {
             AppState::global(cx).update(cx, |s, cx| s.delete_session(id, cx));
         });
@@ -386,9 +382,10 @@ impl SessionsWindow {
                     .flex_1()
                     .gap(px(10.))
                     .child(Title::new("Sessions"))
-                    .when(!cards.is_empty() && (active == 0 || window.viewport_size().width >= px(620.)), |d| {
-                        d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm())
-                    })
+                    .when(
+                        !cards.is_empty() && window.viewport_size().width >= px(if active == 0 { 620. } else { 694. }),
+                        |d| d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm()),
+                    )
                     .when(active > 0, |d| {
                         d.child(
                             h_flex()
@@ -398,6 +395,15 @@ impl SessionsWindow {
                         )
                     })
                     .child(div().flex_1())
+                    .child(
+                        Button::new("library")
+                            .icon(Icon::new(Lucide::CassetteTape))
+                            .when(window.viewport_size().width >= px(665.), |b| b.label("Library"))
+                            .small()
+                            .ghost()
+                            .tooltip("Recordings library")
+                            .on_click(|_, _, cx| cx.defer(crate::library_window::open)),
+                    )
                     .child(
                         Button::new("settings")
                             .icon(IconName::Settings)

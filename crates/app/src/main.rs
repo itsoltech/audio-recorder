@@ -7,6 +7,9 @@ mod graphs;
 mod help;
 mod inspector;
 mod layout;
+mod library_index;
+mod library_player;
+mod library_window;
 mod live;
 mod motion;
 mod player;
@@ -35,7 +38,7 @@ use gpui_kit::*;
 use crate::sessions_window::SessionsWindow;
 use crate::state::{AppState, GlobalAppState};
 
-actions!(audio_recorder, [Quit, NewSession, ShowSessions]);
+actions!(audio_recorder, [Quit, NewSession, ShowSessions, ShowLibrary]);
 #[cfg(target_os = "macos")]
 actions!(audio_recorder, [About, QuickRecord]);
 
@@ -196,6 +199,7 @@ fn main() {
             KeyBinding::new(&format!("{modifier}-q"), Quit, None),
             KeyBinding::new(&format!("{modifier}-n"), NewSession, None),
             KeyBinding::new(&format!("{modifier}-0"), ShowSessions, None),
+            KeyBinding::new(&format!("{modifier}-l"), ShowLibrary, None),
         ]);
         // Global action handlers run while the window that dispatched the
         // action is being updated, so updating that window from here would
@@ -208,6 +212,7 @@ fn main() {
         }
         cx.on_action(|_: &NewSession, cx| cx.defer(new_session));
         cx.on_action(|_: &ShowSessions, cx| cx.defer(open_sessions_window));
+        cx.on_action(|_: &ShowLibrary, cx| cx.defer(library_window::open));
         #[cfg(sparkle)]
         cx.on_action(updates::check);
         #[cfg(target_os = "macos")]
@@ -231,6 +236,7 @@ fn main() {
                 MenuItem::action("Quick Record…", QuickRecord),
                 MenuItem::action("New Session", NewSession),
                 MenuItem::action("Sessions", ShowSessions),
+                MenuItem::action("Recordings", ShowLibrary),
                 MenuItem::separator(),
                 MenuItem::action(format!("Quit {APP_NAME}"), Quit),
             ],

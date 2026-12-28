@@ -54,6 +54,8 @@ pub struct Journal {
     pub id: Uuid,
     pub session_id: Uuid,
     pub session_name: String,
+    #[serde(default)]
+    pub applications: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
     pub format: RecordFormat,
@@ -68,6 +70,10 @@ pub fn journal_path(path: &Path) -> PathBuf {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FinishedRecording {
+    #[serde(default)]
+    pub session_name: String,
+    #[serde(default)]
+    pub applications: Vec<String>,
     pub id: Uuid,
     pub session_id: Uuid,
     pub path: PathBuf,
@@ -85,6 +91,7 @@ pub struct RecorderConfig {
     pub id: Uuid,
     pub session_id: Uuid,
     pub session_name: String,
+    pub applications: Vec<String>,
     pub path: PathBuf,
     pub format: RecordFormat,
     pub channels: RecordChannels,
@@ -135,6 +142,7 @@ pub fn start(
         id: cfg.id,
         session_id: cfg.session_id,
         session_name: cfg.session_name.clone(),
+        applications: cfg.applications.clone(),
         started_at: OffsetDateTime::now_utc(),
         format: cfg.format,
         channels: cfg.channels,
@@ -225,6 +233,8 @@ pub fn start(
                 telemetry.set_state(BlockState::Idle, None);
             }
             Some(FinishedRecording {
+                applications: journal.applications,
+                session_name: journal.session_name,
                 id: cfg.id,
                 session_id: cfg.session_id,
                 path: cfg.path.clone(),

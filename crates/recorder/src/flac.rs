@@ -32,7 +32,8 @@ impl FlacEncoder {
         let channels = channels as usize;
         let bits = if bits == 16 { 16 } else { 24 };
         let config = config::Encoder::default().into_verified().map_err(err)?;
-        let info = StreamInfo::new(48_000, channels, bits).map_err(err)?;
+        let mut info = StreamInfo::new(48_000, channels, bits).map_err(err)?;
+        info.set_block_sizes(BLOCK, BLOCK).map_err(err)?;
         w.write_all(b"fLaC")?;
         // Last-metadata-block flag + STREAMINFO type, then 24-bit length.
         w.write_all(&[0x80, 0, 0, 34])?;
@@ -105,6 +106,10 @@ impl Encoder for FlacEncoder {
             }
             self.encode_block(&rest)?;
         }
+        // Fixed-block FLAC excludes the short final block when reporting
+        // the minimum block size. Otherwise strict decoders expect variable
+        // blocks with sample numbers instead of our frame numbers.
+        self.info.set_block_sizes(BLOCK, BLOCK).map_err(err)?;
         self.info.set_total_samples(self.total);
         let bytes = streaminfo_bytes(&self.info)?;
         self.w.flush()?;

@@ -70,6 +70,7 @@ int main(void) {
         expectAction(findItem(menu, @"System Audio"), @"system", @"");
         expectAction(findItem(menu, @"Microphone + System Audio"), @"mix", @"");
         expectAction(findItem(menu, @"Open Audio Recorder"), @"open", @"");
+        expectAction(findItem(menu, @"Recordings Library"), @"library", @"");
         expectAction(findItem(menu, @"Open Recordings Folder"), @"folder", @"");
         expectAction(findItem(menu, @"Open Menu with"), @"shortcut", @"");
         expectAction(findItem(menu, @"Quit Audio Recorder"), @"quit", @"");

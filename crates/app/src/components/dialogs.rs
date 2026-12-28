@@ -59,6 +59,17 @@ pub fn rename(
     current: impl Into<SharedString>,
     on_rename: impl Fn(String, &mut Window, &mut App) + 'static,
 ) {
+    prompt_text(window, cx, title, current, "Rename", on_rename);
+}
+
+pub fn prompt_text(
+    window: &mut Window,
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    current: impl Into<SharedString>,
+    action: &'static str,
+    on_rename: impl Fn(String, &mut Window, &mut App) + 'static,
+) {
     let title = title.into();
     let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
     let focus_once = Cell::new(true);
@@ -75,7 +86,7 @@ pub fn rename(
             .footer(footer(
                 Button::new("ok")
                     .primary()
-                    .label("Rename")
+                    .label(action)
                     .on_click(move |_, window, cx| {
                         let name = input_ok.read(cx).value().to_string();
                         window.close_dialog(cx);
