@@ -1,8 +1,14 @@
 mod app_picker;
 mod assets;
+mod audition;
 mod call_prompt;
 mod components;
+mod edit_audio;
+mod edit_waveform;
 mod editor;
+#[cfg(target_os = "macos")]
+mod editor_process;
+mod effects;
 mod graphs;
 mod help;
 mod inspector;
@@ -22,11 +28,15 @@ mod sessions_window;
 mod state;
 #[cfg(target_os = "macos")]
 mod status_menu;
+mod take_editor;
 mod theme;
 mod transfer;
 mod ui;
 #[cfg(sparkle)]
 mod updates;
+mod vst;
+#[cfg(target_os = "macos")]
+mod vst_paths;
 mod wires;
 
 use std::sync::Mutex;
@@ -35,6 +45,8 @@ use ar_library::{APP_NAME, Paths, ThemePref};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
+#[cfg(target_os = "macos")]
+use crate::editor_process::has_open_editor;
 use crate::sessions_window::SessionsWindow;
 use crate::state::{AppState, GlobalAppState};
 
@@ -128,23 +140,33 @@ fn quit_now(cx: &mut App) {
     cx.quit();
 }
 
-/// Quits, asking first when sessions are running.
+#[cfg(not(target_os = "macos"))]
+fn has_open_editor(_: &App) -> bool {
+    false
+}
+
+/// Quitting the recorder also ends every isolated recording editor.
 fn request_quit(window: &mut Window, cx: &mut App) {
     let running = AppState::global(cx).read(cx).running_count();
-    if running == 0 {
+    let editing = has_open_editor(cx);
+    if running == 0 && !editing {
         quit_now(cx);
         return;
     }
-    let message = format!(
-        "{running} session{} running. Stop {} and quit?",
-        if running == 1 { " is" } else { "s are" },
-        if running == 1 { "it" } else { "them" }
-    );
-    components::dialogs::confirm(window, cx, "Quit", message, "Stop and Quit", |_, cx| quit_now(cx));
+    let mut message = match running {
+        0 => String::new(),
+        1 => "Quitting will stop the running session. ".into(),
+        n => format!("Quitting will stop {n} running sessions. "),
+    };
+    if editing {
+        message.push_str("Open recording editors will close. Unsaved effect settings will be lost.");
+    }
+    let label = if running == 0 { "Quit" } else { "Stop and Quit" };
+    components::dialogs::confirm(window, cx, "Quit", message, label, |_, cx| quit_now(cx));
 }
 
 fn confirm_quit(cx: &mut App) {
-    if AppState::global(cx).read(cx).running_count() == 0 {
+    if AppState::global(cx).read(cx).running_count() == 0 && !has_open_editor(cx) {
         quit_now(cx);
         return;
     }
@@ -161,6 +183,13 @@ fn confirm_quit(cx: &mut App) {
 }
 
 fn main() {
+    // The separately signed editor must never start capture, recovery, an
+    // updater or a second writer to the recording index.
+    #[cfg(target_os = "macos")]
+    if editor_process::is_editor() {
+        editor_process::run();
+        return;
+    }
     // Read the local offset before any thread starts; `time` refuses later.
     let local_offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     let paths = Paths::detect();

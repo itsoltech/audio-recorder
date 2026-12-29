@@ -5,6 +5,12 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     {
+        println!("cargo::rerun-if-changed=src/vst/dock.m");
+        cc::Build::new()
+            .file("src/vst/dock.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("vst_dock");
         println!("cargo::rerun-if-changed=src/status_menu.m");
         cc::Build::new()
             .file("src/status_menu.m")
@@ -24,7 +30,8 @@ fn main() {
             .compile("updates");
         println!("cargo::rustc-cfg=sparkle");
         println!("cargo::rustc-link-search=framework={dir}");
-        println!("cargo::rustc-link-lib=framework=Sparkle");
-        println!("cargo::rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+        // The separate VST3 host has no updater or framework search path.
+        println!("cargo::rustc-link-arg-bin=audio-recorder=-Wl,-framework,Sparkle");
+        println!("cargo::rustc-link-arg-bin=audio-recorder=-Wl,-rpath,@executable_path/../Frameworks");
     }
 }

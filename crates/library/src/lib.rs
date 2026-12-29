@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+pub mod edits;
+
 pub const APP_NAME: &str = "Audio Recorder";
 /// Keep existing data, instance locks and recordings accessible across renames.
 const STORAGE_NAME: &str = "audio-recorder";
@@ -287,6 +289,12 @@ pub struct RecordingMetadata {
     pub markers: Vec<Marker>,
     pub session_name: String,
     pub applications: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "edits::load_optional"
+    )]
+    pub edits: Option<edits::Timeline>,
 }
 
 impl RecordingMetadata {
@@ -405,6 +413,11 @@ impl Library {
         let entry = &mut self.items[i];
         let mut metadata = entry.metadata.clone();
         edit(&mut metadata);
+        if let Some(timeline) = &metadata.edits {
+            timeline
+                .validate()
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        }
         metadata.normalize(entry.duration_ms);
         let previous = std::mem::replace(&mut entry.metadata, metadata);
         if let Err(e) = self.try_save() {

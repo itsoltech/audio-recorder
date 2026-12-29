@@ -217,7 +217,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "ar-analyze"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "hound",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "ar-capture"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-engine",
  "ar-graph",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "ar-dsp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-analyze",
  "ar-graph",
@@ -257,13 +257,13 @@ dependencies = [
 
 [[package]]
 name = "ar-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-dsp",
  "ar-graph",
  "audio_thread_priority",
  "crossbeam-channel",
- "rtrb",
+ "rtrb 0.4.0",
  "rubato",
  "tracing",
  "uuid",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "ar-graph"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
  "serde",
@@ -283,10 +283,11 @@ dependencies = [
 
 [[package]]
 name = "ar-library"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-graph",
  "ar-recorder",
+ "base64 0.22.1",
  "directories",
  "serde",
  "serde_json",
@@ -300,14 +301,14 @@ dependencies = [
 
 [[package]]
 name = "ar-recorder"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-engine",
  "ar-graph",
  "flacenc",
  "ogg",
  "opus",
- "rtrb",
+ "rtrb 0.4.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -318,20 +319,20 @@ dependencies = [
 
 [[package]]
 name = "ar-smoke"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-analyze",
  "ar-dsp",
  "ar-engine",
  "ar-graph",
  "ar-recorder",
- "rtrb",
+ "rtrb 0.4.0",
  "uuid",
 ]
 
 [[package]]
 name = "ar-test-tone"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "arbitrary"
@@ -640,7 +641,7 @@ checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
 
 [[package]]
 name = "audio-recorder"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ar-capture",
  "ar-dsp",
@@ -649,22 +650,27 @@ dependencies = [
  "ar-library",
  "ar-recorder",
  "async-channel",
+ "base64 0.22.1",
  "cc",
  "cpal",
  "file-rotate",
  "gpui-kit",
+ "hound",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "ogg",
  "opus",
  "raw-window-handle",
- "rtrb",
+ "rtrb 0.4.0",
  "serde_json",
  "symphonia",
+ "tempfile",
  "time",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "vst3-host",
 ]
 
 [[package]]
@@ -1237,6 +1243,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
+name = "com-scrape-types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ce183b975b8fc736a20919c4002717255fbd867df575c792aeefa9a56a73ad0"
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1548,6 +1560,15 @@ name = "crossbeam-epoch"
 version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -6258,6 +6279,12 @@ dependencies = [
 
 [[package]]
 name = "rtrb"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
+
+[[package]]
+name = "rtrb"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9278fb35b3e730abe136e9b395b5b81b96d06b9f5478a50f0c8430a2237b22de"
@@ -8076,6 +8103,38 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "vst3"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e31e3fe7a6f028ded8c5a9984cf283319e6dc63572c9b71da1d4ee9d71d3b6bf"
+dependencies = [
+ "com-scrape-types",
+]
+
+[[package]]
+name = "vst3-host"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31c39b103ed81fb1f41fe392aedf29182f3f581a0962dd5b0f520671e4c53f14"
+dependencies = [
+ "core-foundation 0.10.1",
+ "crossbeam-queue",
+ "libc",
+ "libloading",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "rtrb 0.3.6",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "vst3",
+ "winapi",
+ "xcb",
 ]
 
 [[package]]

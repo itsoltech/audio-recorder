@@ -264,7 +264,7 @@ impl Default for RecorderParams {
 
 impl crate::BlockKind {
     /// Values outside the inspector's ranges cannot be produced by the editor.
-    pub(super) fn valid_params(&self) -> bool {
+    pub fn valid_params(&self) -> bool {
         match self {
             Self::Application(_) | Self::SystemAudio | Self::Meter | Self::OutputDevice(_) => true,
             Self::InputDevice(p) => match p.channels {

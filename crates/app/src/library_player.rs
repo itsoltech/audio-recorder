@@ -139,6 +139,8 @@ impl LibraryPlayer {
 
     fn seek(&mut self, seconds: f64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
+        #[cfg(target_os = "macos")]
+        crate::editor_process::will_play(cx);
         let res = AppState::global(cx).update(cx, |s, cx| {
             let Some(entry) = s.library.get(id) else { return Ok(()) };
             let end = entry.duration_ms.map_or(f64::INFINITY, |ms| ms as f64 / 1000.);
@@ -197,6 +199,11 @@ impl LibraryPlayer {
             .child(
                 h_flex()
                     .gap_1()
+                    .child(
+                        key_button("edit-take", "Edit", assets::IconName::Scissors, false, cx)
+                            .tooltip(|w, cx| Tooltip::new("Edit recording (E)").build(w, cx))
+                            .on_click(move |_, _, cx| cx.defer(move |cx| crate::take_editor::open(id, cx))),
+                    )
                     .child(skip("back-5", "−5 s", -5.))
                     .child(
                         key_button("deck-play", label, icon, true, cx)
@@ -204,6 +211,10 @@ impl LibraryPlayer {
                             .justify_center()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.follow = true;
+                                #[cfg(target_os = "macos")]
+                                if !AppState::global(cx).read(cx).player.is_playing(id) {
+                                    crate::editor_process::will_play(cx);
+                                }
                                 let result = AppState::global(cx).update(cx, |s, cx| {
                                     let result = s.player.toggle(id, &path);
                                     cx.notify();

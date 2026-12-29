@@ -34,6 +34,10 @@ else
 fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$OUT/audio-recorder" "$APP/Contents/MacOS/Audio Recorder"
+# Separate process and code identity for the GPUI window hosting native
+# NSViews. It starts in editor-only mode and gets no capture entitlement.
+cp "$OUT/audio-recorder" "$APP/Contents/MacOS/ar-take-editor"
+cp "$OUT/ar-vst3-host" "$APP/Contents/MacOS/ar-vst3-host"
 sed "s/__VERSION__/$VERSION/g" crates/app/resources/Info.plist > "$APP/Contents/Info.plist"
 
 resources="$(cd "$APP/Contents/Resources" && pwd)"
@@ -92,6 +96,8 @@ if [[ -n "${AR_SPARKLE_DIR:-}" ]]; then
   sign "$CODE/Updater.app"
   sign "$FRAMEWORK"
 fi
+sign --entitlements crates/app/resources/vst-host-entitlements.plist "$APP/Contents/MacOS/ar-vst3-host"
+sign --identifier dev.audio-recorder.app.take-editor --entitlements crates/app/resources/vst-host-entitlements.plist "$APP/Contents/MacOS/ar-take-editor"
 sign --entitlements crates/app/resources/entitlements.plist "$APP"
 codesign --verify --deep --strict "$APP"
 echo "$APP"

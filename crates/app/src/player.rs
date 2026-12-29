@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,15 +12,38 @@ use std::time::Duration;
 use symphonia::core::io::MediaSource;
 
 use ar_engine::StreamResampler;
+use ar_library::edits::Timeline;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use uuid::Uuid;
 
+mod edited;
+#[cfg(target_os = "macos")]
+pub(crate) mod relay;
+pub(crate) use edited::open_edited;
+
 const RATE: u64 = 48_000;
 
-trait Decoder: Send {
-    /// Appends decoded interleaved stereo samples; false at the end.
+pub(crate) trait Decoder: Send {
+    /// Appends interleaved stereo samples. A preroll packet may append none.
     fn next(&mut self, out: &mut Vec<f32>) -> bool;
     fn seek(&mut self, frame: u64) -> bool;
+
+    /// Distinguish a clean end from a read, seek or decode error. Playback
+    /// can tolerate skipped packets, but scans and exports must reject them.
+    fn failed(&self) -> bool {
+        false
+    }
+
+    /// Live controls can change the samples produced at the same frame.
+    fn interactive(&self) -> bool {
+        false
+    }
+
+    fn error(&self) -> Option<String> {
+        None
+    }
+
+    fn set_stop(&mut self, _stop: Arc<AtomicBool>) {}
 }
 
 // ------------------------------------------------------------- symphonia
@@ -83,6 +107,17 @@ struct SymphoniaDecoder {
     channels: usize,
     scratch: Vec<f32>,
     skip: usize,
+    next_frame: u64,
+    frames: Option<u64>,
+    failed: bool,
+}
+
+fn open_audio_file(path: &Path) -> Result<File, String> {
+    File::open(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => "Restore the missing file to its original location and try again.".into(),
+        io::ErrorKind::PermissionDenied => "Check that Audio Recorder has permission to read the file.".into(),
+        _ => error.to_string(),
+    })
 }
 
 impl SymphoniaDecoder {
@@ -93,7 +128,7 @@ impl SymphoniaDecoder {
         use symphonia::core::io::MediaSourceStream;
         use symphonia::core::meta::MetadataOptions;
 
-        let file = File::open(path).map_err(|e| e.to_string())?;
+        let file = open_audio_file(path)?;
         let source = playback_source(file).map_err(|e| e.to_string())?;
         let mss = MediaSourceStream::new(source, symphonia::core::io::MediaSourceStreamOptions::default());
         let mut hint = Hint::new();
@@ -111,6 +146,7 @@ impl SymphoniaDecoder {
             .ok_or("no audio parameters")?
             .clone();
         let track_id = track.id;
+        let frames = track.num_frames;
         let channels = params
             .channels
             .as_ref()
@@ -125,6 +161,9 @@ impl SymphoniaDecoder {
             channels,
             scratch: Vec::new(),
             skip: 0,
+            next_frame: 0,
+            frames,
+            failed: false,
         })
     }
 }
@@ -132,15 +171,28 @@ impl SymphoniaDecoder {
 impl Decoder for SymphoniaDecoder {
     fn next(&mut self, out: &mut Vec<f32>) -> bool {
         loop {
-            let Ok(Some(packet)) = self.format.next_packet() else {
-                return false;
+            let packet = match self.format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => {
+                    self.failed |= self.frames.is_some_and(|frames| self.next_frame != frames);
+                    return false;
+                }
+                Err(_) => {
+                    self.failed = true;
+                    return false;
+                }
             };
             if packet.track_id != self.track {
                 continue;
             }
             let Ok(buf) = self.decoder.decode(&packet) else {
+                self.failed = true;
                 continue;
             };
+            // WAV and FLAC timestamps count frames. A gap means the demuxer
+            // resynchronized after a damaged block.
+            self.failed |= packet.pts.get() as u64 != self.next_frame;
+            self.next_frame += buf.frames() as u64;
             self.scratch.clear();
             buf.copy_to_vec_interleaved::<f32>(&mut self.scratch);
             let skip = self.skip.min(self.scratch.len());
@@ -160,11 +212,20 @@ impl Decoder for SymphoniaDecoder {
                 track_id: self.track,
             },
         );
-        let Ok(found) = res else { return false };
+        let Ok(found) = res else {
+            self.failed = true;
+            return false;
+        };
         self.decoder.reset();
         // Accurate seeks land at the start of the containing WAV/FLAC packet.
-        self.skip = frame.saturating_sub(found.actual_ts.get() as u64) as usize * self.channels;
+        self.next_frame = found.actual_ts.get() as u64;
+        self.failed |= self.next_frame > frame;
+        self.skip = frame.saturating_sub(self.next_frame) as usize * self.channels;
         true
+    }
+
+    fn failed(&self) -> bool {
+        self.failed
     }
 }
 
@@ -196,11 +257,12 @@ struct OpusDecoder {
     channels: usize,
     skip: u64,
     pcm: Vec<f32>,
+    failed: bool,
 }
 
 impl OpusDecoder {
     fn open(path: &Path) -> Result<Self, String> {
-        let file = File::open(path).map_err(|e| e.to_string())?;
+        let file = open_audio_file(path)?;
         let mut reader = ogg::PacketReader::new(file);
         let head = reader
             .read_packet()
@@ -224,6 +286,7 @@ impl OpusDecoder {
             channels: channels.min(2),
             skip: pre_skip,
             pcm: vec![0.0; 5760 * 2],
+            failed: false,
         })
     }
 }
@@ -234,12 +297,21 @@ const PREROLL: u64 = 3840;
 impl Decoder for OpusDecoder {
     fn next(&mut self, out: &mut Vec<f32>) -> bool {
         loop {
-            let Ok(Some(packet)) = self.reader.read_packet() else {
-                return false;
+            let packet = match self.reader.read_packet() {
+                Ok(Some(packet)) => packet,
+                // Recovered recordings can end on a complete page without EOS.
+                Ok(None) => return false,
+                Err(_) => {
+                    self.failed = true;
+                    return false;
+                }
             };
             // Granule positions describe whole pages. Count individual packet
             // durations so a seek can land inside any packet on that page.
-            let Ok(n) = self.decoder.get_nb_samples(&packet.data) else { continue };
+            let Ok(n) = self.decoder.get_nb_samples(&packet.data) else {
+                self.failed = true;
+                continue;
+            };
             let start = self.raw_frame;
             self.raw_frame += n as u64;
             if packet.last_in_page()
@@ -253,6 +325,7 @@ impl Decoder for OpusDecoder {
                 return true;
             }
             let Ok(n) = self.decoder.decode_float(&packet.data, &mut self.pcm, false) else {
+                self.failed = true;
                 continue;
             };
             let end =
@@ -265,21 +338,29 @@ impl Decoder for OpusDecoder {
     }
 
     fn seek(&mut self, frame: u64) -> bool {
-        let target = frame + self.pre_skip;
+        let Some(target) = frame.checked_add(self.pre_skip) else {
+            self.failed = true;
+            return false;
+        };
         let index = self
             .pages
             .partition_point(|&(pos, _)| pos <= target.saturating_sub(PREROLL));
         let (start, offset) = self.pages[index - 1];
         if self.reader.seek_bytes(SeekFrom::Start(offset)).is_err() || self.decoder.reset_state().is_err() {
+            self.failed = true;
             return false;
         }
         self.raw_frame = start;
         self.skip = target - start;
         true
     }
+
+    fn failed(&self) -> bool {
+        self.failed
+    }
 }
 
-fn open_decoder(path: &Path) -> Result<Box<dyn Decoder>, String> {
+pub(crate) fn open_decoder(path: &Path) -> Result<Box<dyn Decoder>, String> {
     let is_opus = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("opus") || e.eq_ignore_ascii_case("ogg"));
@@ -305,17 +386,28 @@ struct Request {
     range: Option<LoopRange>,
 }
 
+impl Request {
+    fn preview(start: u64, repeat: Option<Range<u64>>) -> Self {
+        Self {
+            start,
+            speed: 1.0,
+            range: repeat.map(|r| (r.start, r.end)),
+        }
+    }
+}
+
 struct Transport {
     position: u64,
     request: Option<Request>,
     finished: bool,
+    error: Option<String>,
 }
 
 struct Shared {
     // Only the UI and decoder use this lock. The output callback stays lock-free.
     transport: Mutex<Transport>,
     playing: AtomicBool,
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
     flush: AtomicBool,
     // Gate playback immediately, even before the decoder notices a seek.
     changing: AtomicBool,
@@ -328,9 +420,10 @@ impl Shared {
                 position: request.start,
                 request: Some(request),
                 finished: false,
+                error: None,
             }),
             playing: AtomicBool::new(true),
-            stop: AtomicBool::new(false),
+            stop: Arc::default(),
             flush: AtomicBool::new(false),
             changing: AtomicBool::new(false),
         }
@@ -349,13 +442,54 @@ impl Shared {
 
 struct Playback {
     id: Uuid,
+    preview: bool,
     shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
 }
 
+impl Playback {
+    fn spawn(
+        id: Uuid,
+        preview: bool,
+        request: Request,
+        live: Option<Arc<Mutex<()>>>,
+        play: impl FnOnce(&Arc<Shared>) -> Result<(), String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let shared = Arc::new(Shared::new(request));
+        let s = shared.clone();
+        let interactive = live.is_some();
+        let join = std::thread::Builder::new()
+            .name("ar-player".into())
+            .spawn(move || {
+                // Keep the host exclusively through decoder drop (which pauses
+                // its transport). A replacement waits here, never on the UI.
+                let _guard = live
+                    .as_ref()
+                    .map(|gate| gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+                if s.stop.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Err(e) = play(&s)
+                    && !s.stop.load(Ordering::Acquire)
+                {
+                    tracing::warn!("playback: {e}");
+                    s.transport().error = Some(e);
+                }
+                s.transport().finished = true;
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            id,
+            preview,
+            shared,
+            join: (!interactive).then_some(join),
+        })
+    }
+}
+
 impl Drop for Playback {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Release);
         if let Some(j) = self.join.take() {
             let _ = j.join();
         }
@@ -366,6 +500,7 @@ pub struct Player {
     current: Option<Playback>,
     speed: f64,
     looping: Option<(Uuid, LoopRange)>,
+    live: Arc<Mutex<()>>,
 }
 
 impl Default for Player {
@@ -374,6 +509,7 @@ impl Default for Player {
             current: None,
             speed: 1.0,
             looping: None,
+            live: Arc::default(),
         }
     }
 }
@@ -423,6 +559,9 @@ impl Player {
 
     fn refresh(&self) {
         let Some(p) = &self.current else { return };
+        if p.preview {
+            return;
+        }
         let mut state = p.shared.transport();
         if state.finished {
             return;
@@ -449,6 +588,16 @@ impl Player {
             .is_some_and(|p| p.id == id && p.shared.is_playing())
     }
 
+    pub fn error(&self, id: Uuid) -> Option<String> {
+        self.current
+            .as_ref()
+            .filter(|p| p.id == id)?
+            .shared
+            .transport()
+            .error
+            .clone()
+    }
+
     pub fn is_active(&self, id: Uuid) -> bool {
         self.current.as_ref().is_some_and(|p| p.id == id)
     }
@@ -468,10 +617,16 @@ impl Player {
     pub fn toggle(&mut self, id: Uuid, path: &Path) -> Result<(), String> {
         if let Some(p) = &self.current
             && p.id == id
-            && !p.shared.transport().finished
         {
-            p.shared.playing.fetch_xor(true, Ordering::Relaxed);
-            return Ok(());
+            if !p.shared.transport().finished {
+                p.shared.playing.fetch_xor(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            // A pause click may race the end of a preview. Only the editor
+            // can supply the decoder needed to restart it.
+            if p.preview {
+                return Ok(());
+            }
         }
         self.play(id, path, self.range(id).map_or(0, |(a, _)| a))
     }
@@ -488,12 +643,19 @@ impl Player {
             if !state.finished {
                 p.shared.changing.store(true, Ordering::Release);
                 state.position = start;
-                state.request = Some(Request {
-                    start,
-                    speed: self.speed,
-                    range: self.range(id),
+                state.request = Some(if p.preview {
+                    Request::preview(start, None)
+                } else {
+                    Request {
+                        start,
+                        speed: self.speed,
+                        range: self.range(id),
+                    }
                 });
                 p.shared.playing.store(true, Ordering::Release);
+                return Ok(());
+            }
+            if p.preview {
                 return Ok(());
             }
         }
@@ -515,23 +677,46 @@ impl Player {
 
     fn play(&mut self, id: Uuid, path: &Path, start: u64) -> Result<(), String> {
         let decoder = open_decoder(path)?;
+        let request = self.start_request(id, start);
+        self.start(id, decoder, request, false)
+    }
+
+    /// Preview at normal speed without changing the library controls. The
+    /// decoder ends at the edit or selection end. Positions are edited frames.
+    pub fn play_audition(
+        &mut self,
+        id: Uuid,
+        decoder: Box<dyn Decoder>,
+        start: u64,
+        repeat: Option<Range<u64>>,
+    ) -> Result<(), String> {
+        if repeat.as_ref().is_some_and(|range| !range.contains(&start)) {
+            return Err("preview starts outside the loop".into());
+        }
+        self.start(id, decoder, Request::preview(start, repeat), true)
+    }
+
+    fn start(
+        &mut self,
+        id: Uuid,
+        mut decoder: Box<dyn Decoder>,
+        request: Request,
+        preview: bool,
+    ) -> Result<(), String> {
         self.current = None;
-        let shared = Arc::new(Shared::new(self.start_request(id, start)));
-        let s = shared.clone();
-        let join = std::thread::Builder::new()
-            .name("ar-player".into())
-            .spawn(move || {
-                if let Err(e) = run(decoder, &s) {
-                    tracing::warn!("playback: {e}");
-                }
-                s.transport().finished = true;
-            })
-            .map_err(|e| e.to_string())?;
-        self.current = Some(Playback {
-            id,
-            shared,
-            join: Some(join),
-        });
+        #[cfg(target_os = "macos")]
+        let relay = relay::selected();
+        #[cfg(not(target_os = "macos"))]
+        let relay = None::<u64>;
+        let live = (decoder.interactive() || relay.is_some()).then(|| self.live.clone());
+        self.current = Some(Playback::spawn(id, preview, request, live, move |shared| {
+            decoder.set_stop(shared.stop.clone());
+            #[cfg(target_os = "macos")]
+            if let Some(serial) = relay {
+                return relay::play(serial, decoder.as_mut(), shared);
+            }
+            run(decoder, shared)
+        })?);
         Ok(())
     }
 }
@@ -561,7 +746,8 @@ impl Source {
         }
         if !decoder.next(pcm) {
             // A rounded duration can put B just past the last packet.
-            if let Some((a, _)) = self.range
+            if !decoder.interactive()
+                && let Some((a, _)) = self.range
                 && self.cursor > a
             {
                 self.range = Some((a, self.cursor));
@@ -572,7 +758,7 @@ impl Source {
         if let Some((a, b)) = self.range {
             pcm.truncate((b - self.cursor) as usize * 2);
             // Avoid repeated disk seeks and codec preroll on short loops.
-            if b - a <= RATE * 2 && self.cursor == a + self.cache.len() as u64 / 2 {
+            if !decoder.interactive() && b - a <= RATE * 2 && self.cursor == a + self.cache.len() as u64 / 2 {
                 self.cache.extend_from_slice(pcm);
             }
         }
@@ -656,13 +842,18 @@ impl Segment {
     }
 }
 
-fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String> {
+fn output_capacity(rate: u32, interactive: bool) -> usize {
+    // Keep at most 60 ms of already processed audio ahead of live controls.
+    if interactive { rate as usize * 60 / 1000 } else { RATE as usize }
+}
+
+fn output(shared: &Arc<Shared>, interactive: bool) -> Result<(impl Sized, u32, rtrb::Producer<[f32; 2]>), String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or("no output device")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate();
     let channels = config.channels() as usize;
-    let (mut producer, mut consumer) = rtrb::RingBuffer::<[f32; 2]>::new(RATE as usize);
+    let (producer, mut consumer) = rtrb::RingBuffer::<[f32; 2]>::new(output_capacity(rate, interactive));
     let cb_shared = shared.clone();
     let error_shared = shared.clone();
     let stream = device
@@ -693,17 +884,65 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
                         }
                     }
                 }
+                // Stop may arrive while this callback is consuming the queue.
+                if cb_shared.stop.load(Ordering::Acquire) {
+                    data.fill(0.0);
+                }
             },
             move |e| {
-                error_shared.stop.store(true, Ordering::Relaxed);
+                error_shared.stop.store(true, Ordering::Release);
                 tracing::warn!("player output: {e}");
             },
             None,
         )
         .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
+    if !shared.stop.load(Ordering::Acquire) {
+        stream.play().map_err(|e| e.to_string())?;
+    }
+    Ok((stream, rate, producer))
+}
 
+fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String> {
+    let interactive = decoder.interactive();
+    let (stream, rate, mut producer) = output(shared, interactive)?;
     let mut pcm = Vec::with_capacity(16384);
+    let mut decode = || pump(&mut *decoder, shared, rate, &mut producer, &mut pcm);
+    if interactive { play_live(stream, &shared.stop, decode) } else { decode() }
+}
+
+// Keep ownership of CPAL outside potentially slow host calls. Cancellation
+// releases the device promptly, even if the decoder is waiting for a timeout.
+fn play_live<S>(
+    stream: S,
+    stop: &AtomicBool,
+    decode: impl FnOnce() -> Result<(), String> + Send,
+) -> Result<(), String> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("ar-audition".into())
+            .spawn_scoped(scope, decode)
+            .map_err(|e| e.to_string())?;
+        while !stop.load(Ordering::Acquire) && !worker.is_finished() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(stream);
+        worker
+            .join()
+            .map_err(|_| "preview decoder stopped unexpectedly")?
+    })
+}
+
+fn pump(
+    decoder: &mut dyn Decoder,
+    shared: &Shared,
+    rate: u32,
+    producer: &mut rtrb::Producer<[f32; 2]>,
+    pcm: &mut Vec<f32>,
+) -> Result<(), String> {
+    if shared.stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let interactive = decoder.interactive();
     let initial = shared
         .transport()
         .request
@@ -711,9 +950,11 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
         .expect("initial playback request");
     let mut segment = Segment::new(initial, rate);
     if initial.start > 0 && !decoder.seek(initial.start) {
-        return Err("cannot seek recording".into());
+        return Err(decoder
+            .error()
+            .unwrap_or_else(|| "cannot seek recording".into()));
     }
-    while !shared.stop.load(Ordering::Relaxed) {
+    while !shared.stop.load(Ordering::Acquire) {
         let queued = (producer.buffer().capacity() - producer.slots()) as u64;
         let drained = segment.ended && segment.offset == segment.pending.len();
         let request = {
@@ -735,7 +976,9 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
             shared.flush.store(true, Ordering::Release);
             segment = Segment::new(request, rate);
             if !decoder.seek(request.start) {
-                return Err("cannot seek recording".into());
+                return Err(decoder
+                    .error()
+                    .unwrap_or_else(|| "cannot seek recording".into()));
             }
             // Never queue new audio until the callback has discarded the old
             // queue. Pausing does not suspend callbacks or this handshake.
@@ -744,22 +987,30 @@ fn run(mut decoder: Box<dyn Decoder>, shared: &Arc<Shared>) -> Result<(), String
             }
             continue;
         }
-        if drained || producer.slots() == 0 {
+        if drained || producer.slots() == 0 || (interactive && !shared.playing.load(Ordering::Acquire)) {
             std::thread::sleep(Duration::from_millis(5));
             continue;
         }
         if segment.offset == segment.pending.len() {
-            segment.fill(&mut *decoder, &mut pcm);
+            segment.fill(decoder, pcm);
         }
-        segment.push(&mut producer);
+        if shared.stop.load(Ordering::Acquire) || (interactive && decoder.failed()) {
+            break;
+        }
+        segment.push(producer);
     }
-    drop(stream);
+    if decoder.failed() {
+        return Err(decoder
+            .error()
+            .unwrap_or_else(|| "error decoding recording".into()));
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ar_library::edits::Edit;
 
     struct Ramp {
         frame: u64,
@@ -805,6 +1056,7 @@ mod tests {
         shared.playing.store(false, Ordering::Relaxed);
         player.current = Some(Playback {
             id,
+            preview: false,
             shared: shared.clone(),
             join: None,
         });
@@ -839,13 +1091,38 @@ mod tests {
     }
 
     #[test]
+    fn preview_ignores_library_controls_and_never_resumes_the_original() {
+        let mut player = Player::default();
+        let take = Uuid::new_v4();
+        let preview = Uuid::new_v4();
+        let path = Path::new("unused");
+        player.set_loop(take, Some((1.0, 2.0)));
+        let shared = Arc::new(Shared::new(Request::preview(24_000, Some(12_000..36_000))));
+        player.current = Some(Playback {
+            id: preview,
+            preview: true,
+            shared: shared.clone(),
+            join: None,
+        });
+        player.set_speed(1.5);
+        assert_eq!(player.position(preview), Some(0.5));
+        let request = shared.transport().request.unwrap();
+        assert_eq!(request.range, Some((12_000, 36_000)));
+        assert!((request.speed - 1.0).abs() < f64::EPSILON);
+        player.toggle(preview, path).unwrap();
+        assert!(!player.is_playing(preview));
+        shared.transport().finished = true;
+        player.toggle(preview, path).unwrap();
+        assert_eq!(player.loop_range(take), Some((1.0, 2.0)));
+        assert!((player.speed() - 1.5).abs() < f64::EPSILON);
+        let decoder = Box::new(Ramp { frame: 0, end: 12 });
+        assert!(player.play_audition(preview, decoder, 12, Some(0..12)).is_err());
+    }
+
+    #[test]
     fn loop_wraps_mid_packet_and_tracks_consumption() {
         let mut decoder = Ramp { frame: 9, end: 100 };
-        let request = Request {
-            start: 9,
-            speed: 1.0,
-            range: Some((7, 12)),
-        };
+        let request = Request::preview(9, Some(7..12));
         let mut segment = Segment::new(request, 48_000);
         let mut pcm = Vec::new();
         let (mut producer, mut consumer) = rtrb::RingBuffer::new(3);
@@ -863,6 +1140,159 @@ mod tests {
             assert!((l - expected as f32 / 100.0).abs() < f32::EPSILON);
             assert!((l + r).abs() < f32::EPSILON);
         }
+        assert_eq!(segment.source.cache.len(), 10);
+    }
+
+    struct LiveRamp {
+        source: Ramp,
+        gain: f32,
+        error: Option<&'static str>,
+    }
+
+    impl Decoder for LiveRamp {
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn seek(&mut self, frame: u64) -> bool {
+            !self.failed() && self.source.seek(frame)
+        }
+
+        fn next(&mut self, pcm: &mut Vec<f32>) -> bool {
+            let start = pcm.len();
+            if self.failed() || !self.source.next(pcm) {
+                return false;
+            }
+            for sample in &mut pcm[start..] {
+                *sample *= self.gain;
+            }
+            true
+        }
+
+        fn failed(&self) -> bool {
+            self.error.is_some()
+        }
+
+        fn error(&self) -> Option<String> {
+            self.error.map(str::to_owned)
+        }
+    }
+
+    #[test]
+    fn short_live_loop_processes_every_pass_with_current_controls() {
+        assert_eq!(output_capacity(48_000, false), 48_000);
+        assert_eq!(output_capacity(44_100, true), 2646);
+        let mut decoder = LiveRamp {
+            source: Ramp { frame: 9, end: 12 },
+            gain: 1.0,
+            error: None,
+        };
+        let mut segment = Segment::new(Request::preview(9, Some(7..12)), 48_000);
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(5);
+        for (start, gain) in [(9, 1.0), (7, 0.5), (7, 0.25), (7, 0.0)] {
+            decoder.gain = gain;
+            segment.fill(&mut decoder, &mut Vec::new());
+            segment.push(&mut producer);
+            assert_eq!(segment.source.cache.len(), 0);
+            for frame in start..12 {
+                assert_eq!(segment.position(consumer.slots() as u64), frame);
+                let [left, right] = consumer.pop().unwrap();
+                assert!((left - frame as f32 / 12.0 * gain).abs() < f32::EPSILON);
+                assert!((left + right).abs() < f32::EPSILON);
+            }
+            assert_eq!(consumer.slots(), 0);
+        }
+    }
+
+    #[test]
+    fn live_seek_and_decode_failures_preserve_the_host_error() {
+        let mut decoder = LiveRamp {
+            source: Ramp { frame: 0, end: 12 },
+            gain: 1.0,
+            error: Some("host disconnected"),
+        };
+        for start in [0, 7] {
+            let shared = Shared::new(Request::preview(start, Some(0..12)));
+            let (mut producer, consumer) = rtrb::RingBuffer::new(32);
+            let result = pump(&mut decoder, &shared, 48_000, &mut producer, &mut Vec::new());
+            assert_eq!(result, Err("host disconnected".into()));
+            assert_eq!(consumer.slots(), 0);
+        }
+    }
+
+    #[test]
+    fn a_block_returned_after_stop_never_reaches_the_output_queue() {
+        struct LateBlock(Arc<AtomicBool>);
+
+        impl Decoder for LateBlock {
+            fn interactive(&self) -> bool {
+                true
+            }
+
+            fn seek(&mut self, _: u64) -> bool {
+                true
+            }
+
+            fn next(&mut self, pcm: &mut Vec<f32>) -> bool {
+                self.0.store(true, Ordering::Release);
+                pcm.extend([0.75, -0.75]);
+                true
+            }
+        }
+
+        let shared = Shared::new(Request::preview(0, None));
+        let mut decoder = LateBlock(shared.stop.clone());
+        let (mut producer, consumer) = rtrb::RingBuffer::new(32);
+        pump(&mut decoder, &shared, 48_000, &mut producer, &mut Vec::new()).unwrap();
+        assert_eq!(consumer.slots(), 0);
+    }
+
+    #[test]
+    fn live_stop_releases_output_while_replacement_waits_for_the_host() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+
+        let timeout = Duration::from_secs(3);
+        let gate = Arc::new(Mutex::new(()));
+        let request = Request::preview(0, None);
+        let id = Uuid::new_v4();
+        let (stream, closed) = channel::<()>();
+        let (entered, playing) = channel();
+        let (resume, stalled) = channel();
+        let old = Playback::spawn(id, true, request, Some(gate.clone()), move |shared| {
+            play_live(stream, &shared.stop, move || {
+                entered.send(()).unwrap();
+                stalled.recv_timeout(timeout).unwrap();
+                Err("late host error".into())
+            })
+        })
+        .unwrap();
+        playing.recv_timeout(timeout).unwrap();
+        let previous = old.shared.clone();
+        previous.playing.store(false, Ordering::Release);
+        drop(old);
+        assert_eq!(closed.recv_timeout(timeout), Err(RecvTimeoutError::Disconnected));
+        assert!(gate.try_lock().is_err());
+
+        // A rapid second stop before the host is free must cancel the
+        // waiting preview without even opening another output.
+        let (entered, cancelled) = channel();
+        let waiting = Playback::spawn(id, true, request, Some(gate.clone()), move |_| {
+            entered.send(()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        drop(waiting);
+        let (entered, playing) = channel();
+        let _next = Playback::spawn(id, true, request, Some(gate), move |_| {
+            entered.send(()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert!(playing.try_recv().is_err());
+        resume.send(()).unwrap();
+        playing.recv_timeout(timeout).unwrap();
+        assert_eq!(cancelled.recv_timeout(timeout), Err(RecvTimeoutError::Disconnected));
+        assert!(previous.transport().error.is_none());
     }
 
     #[test]
@@ -921,11 +1351,10 @@ mod tests {
             assert!(samples[expected - 5] > 0.9);
         }
     }
-    #[test]
-    fn wav_seek_discards_the_packet_prefix() {
-        let path = std::env::temp_dir().join(format!("{}.wav", Uuid::new_v4()));
+    fn wav_ramp(frames: i16) -> Vec<u8> {
+        let size = frames as u32 * 2;
         let mut bytes = b"RIFF".to_vec();
-        bytes.extend(2036u32.to_le_bytes());
+        bytes.extend((36 + size).to_le_bytes());
         bytes.extend(b"WAVEfmt ");
         bytes.extend(16u32.to_le_bytes());
         bytes.extend(1u16.to_le_bytes());
@@ -935,25 +1364,75 @@ mod tests {
         bytes.extend(2u16.to_le_bytes());
         bytes.extend(16u16.to_le_bytes());
         bytes.extend(b"data");
-        bytes.extend(2000u32.to_le_bytes());
-        for sample in 0i16..1000 {
+        bytes.extend(size.to_le_bytes());
+        for sample in 0..frames {
             bytes.extend(sample.to_le_bytes());
         }
-        std::fs::write(&path, bytes).unwrap();
-        let decoder = open_decoder(&path);
-        std::fs::remove_file(path).unwrap();
-        let mut decoder = decoder.unwrap();
+        bytes
+    }
+
+    #[test]
+    fn wav_seek_discards_the_packet_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ramp.wav");
+        std::fs::write(&path, wav_ramp(1000)).unwrap();
+        let mut decoder = open_decoder(&path).unwrap();
         for frame in [723, 42, 0, 999] {
             let mut pcm = Vec::new();
             assert!(decoder.seek(frame));
             assert!(decoder.next(&mut pcm));
+            assert!(!decoder.failed());
             assert!((pcm[0] * 32768.0 - frame as f32).abs() < 0.01);
         }
     }
 
     #[test]
+    fn edited_wav_seek_tracks_output_frames_across_a_cut_and_fade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ramp.wav");
+        std::fs::write(&path, wav_ramp(10_000)).unwrap();
+        let mut timeline = Timeline::new(10_000);
+        timeline.apply(123..9913, Edit::Trim).unwrap();
+        timeline.apply(137..8901, Edit::Cut).unwrap();
+        timeline.apply(117..157, Edit::FadeOut).unwrap();
+        let mut decoder = open_edited(&path, &timeline).unwrap();
+        assert!(!decoder.seek(timeline.frames() + 1));
+        for start in [0, 137, 116, 136, 148, 157, timeline.frames(), timeline.frames() - 1] {
+            assert!(decoder.seek(start));
+            let mut pcm = Vec::new();
+            while decoder.next(&mut pcm) {}
+            assert!(!decoder.failed());
+            assert_eq!(pcm.len() as u64, 2 * (timeline.frames() - start));
+            for (output, pair) in (start..).zip(pcm.as_chunks::<2>().0) {
+                let source = if output < 137 { output + 123 } else { output + 8887 };
+                let gain = if (117..157).contains(&output) { (156 - output) as f32 / 39. } else { 1. };
+                for sample in pair {
+                    assert!((sample * 32768. - source as f32 * gain).abs() < 0.01, "frame {output}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_wav_is_reported_to_scans_and_edited_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.wav");
+        let mut bytes = wav_ramp(4096);
+        bytes.truncate(bytes.len() - 128);
+        std::fs::write(&path, bytes).unwrap();
+        for mut decoder in [
+            open_decoder(&path).unwrap(),
+            open_edited(&path, &Timeline::new(4096)).unwrap(),
+        ] {
+            let mut pcm = Vec::new();
+            while decoder.next(&mut pcm) {}
+            assert!(decoder.failed());
+        }
+    }
+
+    #[test]
     fn flac_seek_tracks_a_recorded_ramp_across_blocks() {
-        for frames in [960usize, 8192, 24_000] {
+        for frames in [960usize, 4097, 8192, 24_000] {
             let path = std::env::temp_dir().join(format!("{}.flac", Uuid::new_v4()));
             let (mut tx, rx) = rtrb::RingBuffer::new(frames * 2);
             for i in 0..frames {
@@ -984,6 +1463,7 @@ mod tests {
             let mut decoder = open_decoder(&path).unwrap();
             let mut pcm = Vec::new();
             while decoder.next(&mut pcm) {}
+            assert!(!decoder.failed());
             assert_eq!(pcm.len(), frames * 2);
             if frames == 24_000 {
                 // Recreate the 0.2.0 STREAMINFO minimum including the short tail.
@@ -999,6 +1479,7 @@ mod tests {
                 decoder = open_decoder(&path).unwrap();
                 pcm.clear();
                 while decoder.next(&mut pcm) {}
+                assert!(!decoder.failed());
                 assert_eq!(pcm.len(), frames * 2);
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
@@ -1007,22 +1488,22 @@ mod tests {
                 pcm.clear();
                 assert!(decoder.seek(frame), "seek to {frame}");
                 while pcm.is_empty() && decoder.next(&mut pcm) {}
+                assert!(!decoder.failed());
                 assert!(!pcm.is_empty(), "no samples at {frame}");
                 assert!((pcm[0] * 32768. - frame as f32).abs() < 0.1, "expected {frame} got {}", pcm[0] * 32768.);
             }
         }
     }
 
-    #[test]
-    fn opus_seek_preserves_the_target_packet_and_trims_padding() {
+    /// Returns the number of frames and byte offset of the last page.
+    fn write_opus(path: &Path) -> (u64, u64) {
         use ogg::writing::{
             PacketWriteEndInfo::{EndPage, EndStream, NormalPacket},
             PacketWriter,
         };
-        let path = std::env::temp_dir().join(format!("{}.opus", Uuid::new_v4()));
         let mut encoder = opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Audio).unwrap();
         let skip = encoder.get_lookahead().unwrap() as u16;
-        let mut writer = PacketWriter::new(File::create_new(&path).unwrap());
+        let mut writer = PacketWriter::new(File::create_new(path).unwrap());
         let mut head = b"OpusHead".to_vec();
         head.extend([1, 1]);
         head.extend(skip.to_le_bytes());
@@ -1033,6 +1514,7 @@ mod tests {
             .write_packet(b"OpusTags".to_vec(), 1, EndPage, 0)
             .unwrap();
         let total = 14_500;
+        let mut last_page = 0;
         for i in 1..=16 {
             let mut packet = vec![0; 4000];
             let n = encoder.encode_float(&[0.0; 960], &mut packet).unwrap();
@@ -1047,16 +1529,52 @@ mod tests {
             writer
                 .write_packet(packet, 1, end, (i * 960).min(total + u64::from(skip)))
                 .unwrap();
+            if i == 12 {
+                last_page = writer.inner_mut().stream_position().unwrap();
+            }
         }
-        drop(writer);
-        let decoder = open_decoder(&path);
-        std::fs::remove_file(path).unwrap();
-        let mut decoder = decoder.unwrap();
-        for frame in [337, 9807, 4857, 0, total - 1] {
+        (total, last_page)
+    }
+
+    #[test]
+    fn opus_seek_preserves_the_target_packet_and_trims_padding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seek.opus");
+        let (total, _) = write_opus(&path);
+        let mut timeline = Timeline::new(total);
+        timeline.apply(2400..6160, Edit::Cut).unwrap();
+        for (mut decoder, frames) in [
+            (open_decoder(&path).unwrap(), total),
+            (open_edited(&path, &timeline).unwrap(), timeline.frames()),
+        ] {
+            for frame in [337, 9807, 4857, 0, frames - 1] {
+                let mut pcm = Vec::new();
+                assert!(decoder.seek(frame));
+                while decoder.next(&mut pcm) {}
+                assert!(!decoder.failed());
+                assert_eq!(pcm.len() as u64 / 2, frames - frame);
+            }
+        }
+    }
+
+    #[test]
+    fn opus_recovery_allows_whole_pages_but_rejects_missing_edit_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovered.opus");
+        let (total, last_page) = write_opus(&path);
+        let file = File::options().write(true).open(&path).unwrap();
+        let size = file.metadata().unwrap().len();
+        for (length, partial) in [(size - 1, true), (last_page, false)] {
+            file.set_len(length).unwrap();
             let mut pcm = Vec::new();
-            assert!(decoder.seek(frame));
+            let mut decoder = open_decoder(&path).unwrap();
             while decoder.next(&mut pcm) {}
-            assert_eq!(pcm.len() as u64 / 2, total - frame);
+            assert_eq!(decoder.failed(), partial);
+            assert!((1..total).contains(&(pcm.len() as u64 / 2)));
+            let mut edited = open_edited(&path, &Timeline::new(total)).unwrap();
+            pcm.clear();
+            while edited.next(&mut pcm) {}
+            assert!(edited.failed());
         }
     }
 }

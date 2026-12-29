@@ -174,6 +174,11 @@ impl LibraryWindow {
         }
         match ev.keystroke.key.as_str() {
             "space" if !ev.is_held => self.toggle(window, cx),
+            "e" if !ev.is_held => {
+                if let Some(id) = self.selected {
+                    cx.defer(move |cx| crate::take_editor::open(id, cx));
+                }
+            }
             "up" | "down" => {
                 let s = AppState::global(cx).read(cx);
                 let items = &s.library.items;
@@ -363,6 +368,9 @@ impl LibraryWindow {
             .collect::<Vec<_>>();
         if !entry.metadata.markers.is_empty() {
             detail.insert(0, ui::plural(entry.metadata.markers.len(), "marker"));
+        }
+        if entry.metadata.edits.is_some() {
+            detail.insert(0, "Edited".into());
         }
         let status = if matches!(bytes, Some(None)) {
             Some(("Missing", ui::error_color()))

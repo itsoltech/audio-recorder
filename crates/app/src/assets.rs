@@ -36,6 +36,15 @@ const ICONS: &[(&str, &[u8])] = icons![
     "volume-2",
     "wand-sparkles",
     "workflow",
+    "crop",
+    "scissors",
+    "trending-up",
+    "trending-down",
+    "volume-x",
+    "zoom-out",
+    "zoom-in",
+    "rotate-ccw",
+    "skip-back",
 ];
 
 pub struct Assets;

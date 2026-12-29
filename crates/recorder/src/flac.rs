@@ -53,9 +53,9 @@ impl FlacEncoder {
 
     fn encode_block(&mut self, samples: &[i32]) -> io::Result<()> {
         let frames = samples.len() / self.channels;
-        if frames != self.framebuf.size() {
-            self.framebuf = FrameBuf::with_size(self.channels, frames.max(16)).map_err(err)?;
-        }
+        // flacenc uses the filled length for the encoded frame. Reusing the
+        // full buffer also supports final blocks smaller than its minimum
+        // allocation size without adding silence.
         self.framebuf.fill_interleaved(samples).map_err(err)?;
         let frame = flacenc::encode_fixed_size_frame(&self.config, &self.framebuf, self.frame_number, &self.info)
             .map_err(err)?;
@@ -99,11 +99,7 @@ impl Encoder for FlacEncoder {
 
     fn finish(mut self: Box<Self>) -> io::Result<()> {
         if !self.pending.is_empty() {
-            let mut rest = std::mem::take(&mut self.pending);
-            let min = 16 * self.channels;
-            if rest.len() < min {
-                rest.resize(min, 0);
-            }
+            let rest = std::mem::take(&mut self.pending);
             self.encode_block(&rest)?;
         }
         // Fixed-block FLAC excludes the short final block when reporting

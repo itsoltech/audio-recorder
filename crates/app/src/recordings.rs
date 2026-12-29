@@ -153,6 +153,8 @@ impl RecordingsPanel {
                             .colors(wave_color, played_color)
                             .on_seek(move |frac, window, cx| {
                                 let Some(d) = duration else { return };
+                                #[cfg(target_os = "macos")]
+                                crate::editor_process::will_play(cx);
                                 let res = AppState::global(cx).update(cx, |s, cx| {
                                     let r = s.player.seek(id, &path_seek, f64::from(frac) * d);
                                     cx.notify();
@@ -297,6 +299,13 @@ fn build_menu(entry: &RecordingEntry, in_library: bool, cx: &mut App) -> Console
         )
     };
     menu.entry(
+        MenuEntry::new("Edit recording…", assets::IconName::Scissors, move |_, cx| {
+            cx.defer(move |cx| crate::take_editor::open(id, cx));
+        })
+        .key("e", "E")
+        .disabled(missing),
+    )
+    .entry(
         MenuEntry::new("Open session", IconName::ExternalLink, move |_, cx| {
             cx.defer(move |cx| crate::session_window::open_session_window(session, cx));
         })
@@ -335,6 +344,10 @@ fn build_menu(entry: &RecordingEntry, in_library: bool, cx: &mut App) -> Console
 
 /// Starts or pauses playback of a take.
 pub fn toggle_play(id: Uuid, path: &std::path::Path, window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    if !AppState::global(cx).read(cx).player.is_playing(id) {
+        crate::editor_process::will_play(cx);
+    }
     let res = AppState::global(cx).update(cx, |s, cx| {
         let r = s.player.toggle(id, path);
         cx.notify();

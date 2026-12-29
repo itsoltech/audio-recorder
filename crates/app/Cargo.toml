@@ -1,5 +1,6 @@
 [package]
 name = "audio-recorder"
+default-run = "audio-recorder"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +16,8 @@ ar-library.workspace = true
 gpui-kit.workspace = true
 cpal.workspace = true
 rtrb.workspace = true
+tempfile = "3"
+hound.workspace = true
 opus.workspace = true
 ogg.workspace = true
 symphonia = { version = "0.6.1", features = ["wav", "flac", "pcm"] }
@@ -27,6 +30,9 @@ file-rotate.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 async-channel = "2.5.0"
 serde_json.workspace = true
+vst3-host = { version = "=0.13.0", default-features = false }
+base64 = "0.22"
+objc2-foundation = "0.3"
 # Native About panel and call suggestion window shadow.
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"

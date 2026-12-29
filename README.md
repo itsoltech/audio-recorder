@@ -80,6 +80,88 @@ Deleting a session keeps its takes in the library. Tags, markers and favorites
 are stored locally in the recordings index. Reconnect external drives and
 return to the library to refresh missing files.
 
+## Editing a recording
+
+Select a recording in **Library** and press **E** or click **Edit**. You can
+also right-click a take in a session and choose **Edit recording…**.
+The editor reads the source to build a waveform. It saves the current edit
+in the local library index after each change. Playing a take in the library
+or session still plays the original, with its original markers.
+
+1. Drag across the waveform to select a passage. Drag either end to adjust
+   it. Click to move the playhead, or press **Esc** to clear the selection.
+   Zoom with the magnifiers or pinch, then scroll to pan.
+2. Press **Space** to play or pause at normal speed. **Loop** (**L**)
+   repeats the selection, or the full edit if nothing is selected. With
+   Loop off, playback stops at the end of the selection or edit. Use the
+   arrow keys to move by one second or hold **Shift** to move by 10 ms.
+3. **Trim** keeps the selection. **Cut** removes it. **Mute** keeps its
+   duration. **Fade in** and **Fade out** span the selected passage.
+   **Normalize** sets the sample peak to −1 dBFS across both channels,
+   using the selection or the whole edit when nothing is selected.
+4. Choose **Full edit** or **Selection**, choose a format and click the
+   export button (**⌘E**). Pick a new filename. Export preserves the channel
+   count at 48 kHz and supports WAV and FLAC at 16 or 24 bits, plus Ogg Opus
+   at 128 kbps. Existing files are never replaced.
+
+Use **⌘Z** and **⇧⌘Z** to undo and redo up to 64 changes while the editor
+is open. **Restore original** clears the edit, even after reopening the
+window. Keep the source file available until you have exported your copy.
+Older versions do not preserve saved edits when rewriting the library.
+
+### Effects in the recording editor
+
+Press **F** to open **Effects**. Select a passage first, or clear the
+selection to process the entire edit. Under **Add effect**, choose Gain,
+Limiter, Compressor, 5-Band EQ, Speech Denoise or an installed VST3 effect.
+The list runs from top to bottom after cuts, fades and clip gain. You can
+stack up to 32 effects. Use the arrows to reorder them, **Bypass** to switch
+one off, and **Use selection** or **Full edit** to change its range. Ranges
+follow the audio through cuts and trims.
+
+Adjust a built-in effect and press **Preview** or **Space** to hear the
+draft. **Apply** saves the settings. **Discard** restores the last
+saved values. A draft is lost when you close the editor. Normalizing with
+effects enabled adds a gain stage at the end of the chain.
+
+The editor scans `/Library/Audio/Plug-Ins/VST3` and
+`~/Library/Audio/Plug-Ins/VST3` without executing plug-ins. Use native
+Apple silicon VST3 effects with stereo input and output at 48 kHz. Only
+load software you trust. Plug-ins have your file access.
+
+**Audition a VST3 effect**
+
+1. Select a passage, turn on **Loop** and press **Space**. Add a VST3
+   effect or click **Open plug-in…**. Its native controls appear below
+   the waveform. The first load can take a moment.
+2. Adjust the controls while listening. **Bypass** temporarily skips the
+   effect. **Enable** brings it back. Press **Space** to pause or resume.
+3. Scroll inside a large panel or choose **Pop out** for a separate
+   window. Click **Dock** or the red window button to return it to the
+   editor. The same plug-in keeps running as you move it.
+4. Click **Close & save** to keep your settings and enable export.
+   Playback can continue. **⌘Z** undoes the change.
+
+When reopening a recording, choose **Load plug-in** for each plug-in
+you trust, or **Load & open…** to go straight to its controls. Bypass
+or remove unavailable plug-ins to continue.
+
+In the macOS app, each recording editor runs in its own process. If a
+plug-in crashes, you can reopen the recording from the library. Unsaved
+adjustments may be lost, but recording continues in the main app. The
+main app also plays the preview so its system audio capture excludes it.
+
+With VST3 enabled, preview streams through the chain in real time. The
+waveform shows the edit before the effects. Seeking and loop restarts
+reset processor history, so a reverb or compressor may sound different
+than when played from the beginning. Effects end at their range boundary,
+including reverb and delay tails.
+
+Export and normalization render the chain offline. Built-in effects alone
+also use an offline preview cache. Allow space for temporary 32-bit float
+stereo WAVs. The full edit must fit the WAV size limit (about 3 hours
+6 minutes at 48 kHz). You can cancel processing and retry.
+
 ## Sharing a session
 
 In **Sessions**, open the **…** menu on a session and choose **Export session…**.

@@ -28,7 +28,7 @@ pub use recover::{Recovered, recover_all, recover_file};
 
 /// One file being written: header refresh, write, finish.
 pub(crate) trait Encoder: Send {
-    fn write(&mut self, interleaved_stereo: &[f32]) -> io::Result<()>;
+    fn write(&mut self, samples: &[f32]) -> io::Result<()>;
     /// Makes the file on disk consistent with the samples written so far.
     fn checkpoint(&mut self) -> io::Result<()>;
     fn finish(self: Box<Self>) -> io::Result<()>;
@@ -108,14 +108,80 @@ impl RecorderHandle {
     }
 }
 
-fn open_encoder(cfg: &RecorderConfig, file: File) -> io::Result<Box<dyn Encoder>> {
-    let ch = cfg.channels.count();
+fn open_encoder(file: File, format: RecordFormat, channels: RecordChannels) -> io::Result<Box<dyn Encoder>> {
+    let ch = channels.count();
     let w = BufWriter::with_capacity(1 << 16, file);
-    Ok(match cfg.format {
+    Ok(match format {
         RecordFormat::Wav { bits } => Box::new(wav::WavEncoder::new(w, ch, bits)?),
         RecordFormat::Flac { bits } => Box::new(flac::FlacEncoder::new(w, ch, bits)?),
         RecordFormat::Opus { bitrate_kbps } => Box::new(opus_ogg::OpusEncoder::new(w, ch, bitrate_kbps)?),
     })
+}
+
+/// Offline encoding to a fresh file. The caller publishes it only after
+/// `finish` has checked the exact length and synced the completed file.
+pub struct ExportWriter {
+    encoder: Box<dyn Encoder>,
+    channels: RecordChannels,
+    mixed: Vec<f32>,
+    remaining: u64,
+}
+
+impl ExportWriter {
+    pub fn new(file: File, format: RecordFormat, channels: RecordChannels, frames: u64) -> io::Result<Self> {
+        let invalid = |message| io::Error::new(io::ErrorKind::InvalidInput, message);
+        if frames == 0 {
+            return Err(invalid("Select some audio to export."));
+        }
+        match format {
+            RecordFormat::Wav { bits } | RecordFormat::Flac { bits } if !matches!(bits, 16 | 24) => {
+                return Err(invalid("Choose 16-bit or 24-bit audio."));
+            }
+            RecordFormat::Wav { bits } => {
+                let bytes_per_frame = u64::from(channels.count()) * u64::from(bits / 8);
+                if frames > u64::from(u32::MAX - 36) / bytes_per_frame {
+                    return Err(invalid("The selection exceeds the 4 GB WAV limit. Choose FLAC or Opus."));
+                }
+            }
+            RecordFormat::Flac { .. } if frames >= 1 << 36 => {
+                return Err(invalid("The selection exceeds the FLAC sample count limit."));
+            }
+            RecordFormat::Opus { bitrate_kbps } if !(16..=256).contains(&bitrate_kbps) => {
+                return Err(invalid("Choose an Opus bitrate between 16 and 256 kbps."));
+            }
+            _ => {}
+        }
+        Ok(Self {
+            encoder: open_encoder(file, format, channels)?,
+            channels,
+            mixed: Vec::new(),
+            remaining: frames,
+        })
+    }
+
+    /// Accepts interleaved stereo at 48 kHz, including for a mono export.
+    pub fn write(&mut self, stereo: &[f32]) -> io::Result<()> {
+        let frames = stereo.len() as u64 / 2;
+        if !stereo.len().is_multiple_of(2) || frames > self.remaining {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid export frame count."));
+        }
+        match self.channels {
+            RecordChannels::Stereo => self.encoder.write(stereo)?,
+            RecordChannels::Mono => {
+                downmix(stereo, self.channels, &mut self.mixed);
+                self.encoder.write(&self.mixed)?;
+            }
+        }
+        self.remaining -= frames;
+        Ok(())
+    }
+
+    pub fn finish(self) -> io::Result<()> {
+        if self.remaining != 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Incomplete audio export."));
+        }
+        self.encoder.finish()
+    }
 }
 
 fn format_time(frames: u64) -> String {
@@ -148,7 +214,7 @@ pub fn start(
         channels: cfg.channels,
     };
     std::fs::write(journal_path(&cfg.path), serde_json::to_vec_pretty(&journal).unwrap_or_default())?;
-    let mut encoder = open_encoder(&cfg, file)?;
+    let mut encoder = open_encoder(file, cfg.format, cfg.channels)?;
     telemetry.set_state(BlockState::Running, None);
     let join = std::thread::Builder::new()
         .name("ar-recorder".into())

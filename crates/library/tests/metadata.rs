@@ -65,6 +65,7 @@ fn legacy_recording_keeps_its_fields_when_metadata_is_added() {
         markers: vec![marker(100, "Intro"), marker(1500, "End"), marker(1500, "Outro")],
         session_name: "Interview".into(),
         applications: vec!["Zoom".into(), "Music".into()],
+        edits: None,
     };
     assert_eq!(library.items, [expected.clone()]);
     assert_eq!(Library::load(&paths).items, [expected]);

@@ -55,6 +55,25 @@ done
 [[ -s "$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$plist")" ]]
 [[ "$(plutil -extract CFBundleIconName raw "$plist")" == AppIcon ]]
 [[ -s "$app/Contents/Resources/Assets.car" ]]
+host="$app/Contents/MacOS/ar-vst3-host"
+[[ -x "$host" && "$(lipo -archs "$host")" == arm64 ]]
+if otool -L "$host" | grep -q 'Sparkle.framework/'; then
+  echo "The VST3 host must be independent of Sparkle" >&2
+  exit 1
+fi
+entitlement="com.apple.security.cs.disable-library-validation"
+codesign -d --entitlements - "$host" 2>/dev/null | grep -q "$entitlement"
+editor="$app/Contents/MacOS/ar-take-editor"
+[[ -x "$editor" && "$(lipo -archs "$editor")" == arm64 ]]
+codesign -d --entitlements - "$editor" 2>/dev/null | grep -q "$entitlement"
+if codesign -d --entitlements - "$editor" 2>/dev/null | grep -q 'device.audio-input'; then
+  echo "The editor must not request microphone access" >&2
+  exit 1
+fi
+if codesign -d --entitlements - "$app" 2>/dev/null | grep -q "$entitlement"; then
+  echo "Library validation must stay enabled in the main app" >&2
+  exit 1
+fi
 otool -L "$app/Contents/MacOS/Audio Recorder" | grep '@rpath/Sparkle.framework/'
 
 out="$work/dist"

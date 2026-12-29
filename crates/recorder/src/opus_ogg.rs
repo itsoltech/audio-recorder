@@ -14,6 +14,7 @@ pub struct OpusEncoder {
     serial: u32,
     pending: Vec<f32>,
     packet: Vec<u8>,
+    pre_skip: usize,
     granule: u64,
     packets_since_page: usize,
 }
@@ -28,7 +29,7 @@ impl OpusEncoder {
         let mut encoder = opus::Encoder::new(48_000, ch, opus::Application::Audio).map_err(err)?;
         let bitrate = i32::from(bitrate_kbps.clamp(16, 256)) * 1000;
         encoder.set_bitrate(opus::Bitrate::Bits(bitrate)).map_err(err)?;
-        let pre_skip = encoder.get_lookahead().map_err(err)? as u64;
+        let pre_skip = encoder.get_lookahead().map_err(err)? as usize;
         let serial = rand_serial();
         let mut writer = PacketWriter::new(w);
 
@@ -59,7 +60,8 @@ impl OpusEncoder {
             serial,
             pending: Vec::with_capacity(FRAME * 4),
             packet: vec![0u8; 4000],
-            granule: pre_skip,
+            pre_skip,
+            granule: 0,
             packets_since_page: 0,
         })
     }
@@ -109,10 +111,18 @@ impl Encoder for OpusEncoder {
     fn finish(mut self: Box<Self>) -> io::Result<()> {
         use std::io::Write;
         let len = FRAME * self.channels;
-        let real = self.pending.len() / self.channels;
+        // Granules count decoded frames, including the initial codec delay.
+        // Flush that delay with silence, even when it needs another packet.
+        // Only the final packet can have its padding trimmed by the granule.
+        let mut remaining = self.pending.len() / self.channels + self.pre_skip;
         let mut last = std::mem::take(&mut self.pending);
         last.resize(len, 0.0);
-        self.encode_frame(&last, real, PacketWriteEndInfo::EndStream)?;
+        while remaining > FRAME {
+            self.encode_frame(&last, FRAME, PacketWriteEndInfo::NormalPacket)?;
+            last.fill(0.0);
+            remaining -= FRAME;
+        }
+        self.encode_frame(&last, remaining, PacketWriteEndInfo::EndStream)?;
         let mut inner = self.writer.into_inner();
         inner.flush()?;
         inner.get_ref().sync_all()
