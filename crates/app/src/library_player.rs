@@ -139,7 +139,7 @@ impl LibraryPlayer {
 
     fn seek(&mut self, seconds: f64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         crate::editor_process::will_play(cx);
         let res = AppState::global(cx).update(cx, |s, cx| {
             let Some(entry) = s.library.get(id) else { return Ok(()) };
@@ -211,7 +211,7 @@ impl LibraryPlayer {
                             .justify_center()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.follow = true;
-                                #[cfg(target_os = "macos")]
+                                #[cfg(any(target_os = "macos", target_os = "windows"))]
                                 if !AppState::global(cx).read(cx).player.is_playing(id) {
                                     crate::editor_process::will_play(cx);
                                 }

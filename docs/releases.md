@@ -1,4 +1,4 @@
-# Publishing macOS releases
+# Publishing macOS and Windows releases
 
 The private source repository builds the app. A separate public repository
 hosts the downloads. The download repository is
@@ -14,11 +14,22 @@ guard, verifies the signed ZIP and feed, and tests failures for a changed
 feed and a mismatched key. It performs no publication or notarization.
 The first run downloads the pinned Sparkle archive and checks its SHA-256.
 
+On Windows 11 x64, use Developer PowerShell with the MSVC Rust toolchain,
+Windows SDK and CMake. Run `cargo test --workspace --locked` and
+`.\scripts\bundle-windows.ps1`. Extract the ZIP under `target` into a local
+folder you can write to, keep `Licenses` beside `Audio Recorder.exe` and run
+the app without administrator privileges. The executable has **no Authenticode
+signature**. Windows may show an unknown publisher warning. The Ed25519
+signature protects in-app updates and does not establish a Windows publisher
+identity for the initial download.
+
 ## Verify without publishing
 
 Run **Actions → CI → Run workflow** on `main` to verify the public repository,
-the update settings and macOS packaging. CI uses disposable signing keys.
-It does not run the release job, read release secrets or upload binaries.
+the update settings, macOS packaging and native Windows tests. This run uses
+disposable signing keys and does not read release secrets or upload binaries.
+On pull requests, Windows runs `cargo clippy --workspace --all-targets --locked`
+to avoid linking all tests. Main and release builds run the Windows tests.
 Only a version tag pushed to the private repository starts the release workflow.
 
 ## One-time setup
@@ -32,11 +43,17 @@ Only a version tag pushed to the private repository starts the release workflow.
 2. Create a fine-grained GitHub token restricted to that public repository
    with **Contents → Read and write**. The private repository's built-in
    token cannot publish there.
-3. Generate one Sparkle signing key on a trusted Mac. Back it up securely.
-   Keep the same key and feed URL across releases so installed copies can
-   authenticate updates. The following commands print the public key and
-   send the private key directly to the private repository's Actions secrets
-   via GitHub CLI. Run them in the private checkout.
+3. Keep the existing Sparkle signing key and feed URLs across releases.
+   Both platforms use the same Ed25519 key. The release job requires
+   `SPARKLE_PUBLIC_KEY` to match the Windows updater's pinned key
+   `qnFEEtqFoGavFw+evenfC7Udpmpi1WCXwH6mFI3/z5o=` and verifies the Windows
+   signature with that public key before publishing.
+
+   For a new, independent distribution only, generate a signing key on a
+   trusted Mac, back it up securely and change the pinned key and release
+   repository in the Windows client and workflow. Run the following commands
+   in the private checkout to set the public variable and send the private
+   key directly to the release environment via GitHub CLI.
 
    ```sh
    tools="$(scripts/fetch-sparkle.sh)/bin"
@@ -67,7 +84,7 @@ Only a version tag pushed to the private repository starts the release workflow.
 | `APPLE_API_KEY_ID` | API key ID |
 | `APPLE_API_ISSUER_ID` | Team issuer UUID |
 
-For a local build with the update menu, set `RELEASE_REPO` and
+For a local macOS build with the update menu, set `RELEASE_REPO` and
 `SPARKLE_PUBLIC_KEY` in the environment when running
 `scripts/bundle-macos.sh`. Only the public key is embedded in the app.
 
@@ -81,14 +98,31 @@ Push a matching stable tag to the private repository. For example, for
 version `0.1.0` run `git tag v0.1.0` followed by `git push origin v0.1.0`.
 Pushing the tag starts [the release workflow](../.github/workflows/release.yml).
 
-CI checks the workspace and runs the local packaging test. The release job
-rejects mismatched tags, private destinations and versions that do not
-increase. It signs the Apple silicon bundle, sends it to Apple for
-notarization, staples the ticket and signs the final ZIP and feed with
-Sparkle. GitHub CLI uploads the ZIP, `SHA256SUMS` and `appcast.xml` to a
-draft before publishing the latest release. A failed upload may leave a
-draft to inspect before retrying.
+CI tests both platforms. On tag pushes the x64 Windows runner also runs
+`scripts/bundle-windows.ps1` and passes the portable ZIP and raw EXE to the
+macOS release job as a private workflow artifact. The Windows runner has no
+release secrets. The release job checks the artifact digest, rejects mismatched
+tags, private destinations and versions that do not increase, then signs,
+notarizes and staples the Apple silicon app.
 
-Installed copies read `releases/latest/download/appcast.xml`. Each feed points
-to the full archive under `releases/download/vX.Y.Z/`. Keep published files
+GitHub CLI uploads all six files to one draft before publishing it as the
+latest release. A failed upload may leave a draft to inspect before retrying.
+
+| Asset | Purpose |
+| --- | --- |
+| `audio-recorder-X.Y.Z-macos-arm64.zip` | macOS installation and Sparkle updates |
+| `appcast.xml` | Signed Sparkle feed with the signed macOS ZIP |
+| `audio-recorder-X.Y.Z-windows-x64.zip` | First Windows installation, including licenses |
+| `audio-recorder-X.Y.Z-windows-x64.exe` | In-app replacement, byte-identical to the EXE inside the ZIP |
+| `windows-x64.json` | Signed Windows update manifest |
+| `SHA256SUMS` | SHA-256 checksums of both ZIPs, the EXE and Windows manifest |
+
+Installed copies fetch `appcast.xml` or `windows-x64.json` from
+`releases/latest/download/`. The Windows manifest contains the exact JSON
+bytes in `payload` and their detached Ed25519 `signature`, both in standard
+padded Base64. The signed fields identify the app, target, version without
+`v`, EXE length in bytes and lowercase SHA-256 of the EXE. The client
+verifies the signature before reading these fields, then checks the downloaded
+executable against the signed length and digest. Both platforms download
+versioned binaries from `releases/download/vX.Y.Z/`. Keep published files
 unchanged and ship corrections as a higher version.

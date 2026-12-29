@@ -31,6 +31,44 @@ jobs:
           [[ "$(gh api "repos/$RELEASE_REPO" --jq .visibility)" == public ]]
           gh api --silent "repos/$RELEASE_REPO/readme"
 
+  windows:
+    name: Windows x64 (MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
+      - name: Lint all Windows targets
+        run: cargo clippy --workspace --all-targets --locked
+      - name: Test the Windows workspace
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --locked
+      # Only the release workflow calls CI on a tag push. No signing keys
+      # or publication token are available to this runner.
+      - name: Build the Windows release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          .\scripts\bundle-windows.ps1
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $name = "audio-recorder-$version-windows-x64"
+          New-Item -ItemType Directory -Path windows-assets
+          Copy-Item -LiteralPath "target\audio-recorder-$version-windows-x64.zip" -Destination "windows-assets\$name.zip"
+          Copy-Item -LiteralPath 'target\release\audio-recorder.exe' -Destination "windows-assets\$name.exe"
+      - name: Transfer the portable ZIP and updater executable
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: windows-assets/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   check:
     name: Format, licenses, clippy and tests (macOS)
     runs-on: macos-15
@@ -63,5 +101,5 @@ jobs:
         run: cargo test --workspace --locked
       - name: Test Quick Record menu actions
         run: scripts/test-quick-menu.sh
-      - name: Test macOS update packaging with disposable keys
+      - name: Test update packaging with disposable keys
         run: scripts/test-updates.sh

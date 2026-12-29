@@ -31,19 +31,20 @@ const BAR: f32 = 48.;
 struct Windows(HashMap<Uuid, EditorWindow>);
 struct EditorWindow {
     handle: AnyWindowHandle,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     view: WeakEntity<TakeEditor>,
 }
 impl Global for Windows {}
 
 pub fn open(id: Uuid, cx: &mut App) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if crate::editor_process::open(id, cx) {
         return;
     }
     open_local(id, cx);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn request_close(id: Uuid, cx: &mut App) {
     let Some(editor) = cx
         .try_global::<Windows>()
@@ -101,10 +102,13 @@ pub(crate) fn open_local(id: Uuid, cx: &mut App) {
     });
     match result {
         Ok((handle, view)) => {
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            drop(view);
             cx.default_global::<Windows>().0.insert(
                 id,
                 EditorWindow {
                     handle,
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     view: view.downgrade(),
                 },
             );
@@ -281,7 +285,7 @@ impl TakeEditor {
     fn save_change(&mut self, change: Change, cx: &mut Context<Self>) -> bool {
         let Some(h) = &mut self.history else { return false };
         let result = h.change(change, |project| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             if crate::editor_process::is_editor() {
                 crate::editor_process::save(project, cx).map_err(|e| format!("Cannot save edits. {e}"))?;
                 AppState::global(cx).update(cx, |s, cx| {
@@ -363,7 +367,7 @@ impl TakeEditor {
             }
             crate::player::open_edited(&path, &timeline)
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if decoder.is_ok() {
             crate::editor_process::will_play(cx);
         }

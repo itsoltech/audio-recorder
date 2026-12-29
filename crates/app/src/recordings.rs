@@ -153,7 +153,7 @@ impl RecordingsPanel {
                             .colors(wave_color, played_color)
                             .on_seek(move |frac, window, cx| {
                                 let Some(d) = duration else { return };
-                                #[cfg(target_os = "macos")]
+                                #[cfg(any(target_os = "macos", target_os = "windows"))]
                                 crate::editor_process::will_play(cx);
                                 let res = AppState::global(cx).update(cx, |s, cx| {
                                     let r = s.player.seek(id, &path_seek, f64::from(frac) * d);
@@ -344,7 +344,7 @@ fn build_menu(entry: &RecordingEntry, in_library: bool, cx: &mut App) -> Console
 
 /// Starts or pauses playback of a take.
 pub fn toggle_play(id: Uuid, path: &std::path::Path, window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if !AppState::global(cx).read(cx).player.is_playing(id) {
         crate::editor_process::will_play(cx);
     }

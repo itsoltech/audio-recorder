@@ -1,5 +1,5 @@
 //! Only the isolated take editor attaches native views. GPUI lays out a
-//! placeholder, then `AppKit` positions the real `NSView` over that exact rect.
+//! placeholder, then the platform positions a child view over that exact rect.
 use super::*;
 use crate::vst::dock::Dock;
 
@@ -24,6 +24,7 @@ struct Mounted {
     attached: bool,
     floating: bool,
     size: (i32, i32),
+    scale: f32,
 }
 
 impl Mounted {
@@ -52,7 +53,7 @@ impl Panel {
         self.mounted.as_ref().is_some_and(|m| m.floating)
     }
     pub fn height(&self) -> f32 {
-        self.mounted.as_ref().map_or(0., |m| m.size.1 as f32)
+        self.mounted.as_ref().map_or(0., |m| m.size.1 as f32 / m.scale)
     }
 }
 
@@ -75,7 +76,7 @@ impl TakeEditor {
         resume: bool,
         cx: &mut Context<Self>,
     ) {
-        // AppKit requires construction, controller calls, and destruction on
+        // Native views require construction, controller calls, and destruction on
         // this process's main thread. Yield between loads in a long chain.
         cx.spawn(async move |this, cx| {
             let mut loaded = Vec::new();
@@ -155,6 +156,15 @@ impl TakeEditor {
             self.store_plugin(index, state, cx);
             return Ok(());
         }
+        #[cfg(target_os = "windows")]
+        if let Some(view) = &mut live.native.mounted {
+            let scale = view.dock.scale_factor();
+            if scale.to_bits() != view.scale.to_bits() {
+                view.scale = scale;
+                view.host.set_scale_factor(scale);
+                cx.notify();
+            }
+        }
         for slot in live.slots.iter().flatten() {
             if let Host::Local(host) = &slot.host
                 && let Some(size) = host.tick()?
@@ -219,8 +229,15 @@ impl TakeEditor {
         let title = crate::vst::name(&slot.saved.path);
         let result = Dock::new(window, bounds, &title, host.size()).and_then(|dock| {
             let size = host.attach(dock.parent())?;
+            #[cfg(target_os = "windows")]
+            let scale = dock.scale_factor();
+            #[cfg(target_os = "windows")]
+            host.set_scale_factor(scale);
+            #[cfg(target_os = "macos")]
+            let scale = 1.;
             dock.resize(size);
             Ok(Mounted {
+                scale,
                 host,
                 dock,
                 size,

@@ -1,8 +1,6 @@
 //! A one-byte command and length-prefixed JSON. No listening socket, file
-//! names or process IDs are used for rendezvous. Audio has its own socket.
+//! names or process IDs are exchanged for rendezvous.
 use std::io::{self, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::thread;
 
@@ -10,7 +8,7 @@ use ar_library::edits::Timeline;
 use ar_library::{RecordingEntry, ThemePref};
 use uuid::Uuid;
 
-use super::SAVE_TIMEOUT;
+use super::{SAVE_TIMEOUT, Socket};
 
 const MAX_SAVE: usize = 32 * 1024 * 1024;
 const OPEN: u8 = 1;
@@ -65,7 +63,7 @@ impl Message {
         stream.write_all(&body)
     }
 
-    fn read(mut stream: &UnixStream, allowed: &[u8]) -> io::Result<Self> {
+    fn read(mut stream: &Socket, allowed: &[u8]) -> io::Result<Self> {
         let mut command = [0];
         stream.read_exact(&mut command)?;
         let [tag] = command;
@@ -102,7 +100,7 @@ impl Message {
         })
     }
 
-    pub(super) fn initial(socket: &UnixStream) -> io::Result<(RecordingEntry, ThemePref)> {
+    pub(super) fn initial(socket: &Socket) -> io::Result<(RecordingEntry, ThemePref)> {
         socket.set_read_timeout(Some(SAVE_TIMEOUT))?;
         let Self::Open(entry, theme) = Self::read(socket, &[OPEN])? else { unreachable!() };
         Ok((*entry, theme))
@@ -129,23 +127,31 @@ pub(super) fn decode_save(body: &[u8]) -> io::Result<(u64, Option<Timeline>)> {
 
 pub(super) struct Link {
     pub id: Uuid,
-    socket: UnixStream,
+    socket: Socket,
     queue: async_channel::Sender<Message>,
+}
+
+fn close(socket: &Socket) {
+    #[cfg(target_os = "macos")]
+    let _ = socket.shutdown(std::net::Shutdown::Both);
+    #[cfg(target_os = "windows")]
+    socket.shutdown();
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
         self.queue.close();
-        let _ = self.socket.shutdown(Shutdown::Both);
+        close(&self.socket);
     }
 }
 
 impl Link {
     pub(super) fn start(
-        socket: UnixStream,
+        socket: Socket,
         allowed: &'static [u8],
         mut receive: impl FnMut(Message) -> bool + Send + 'static,
     ) -> io::Result<Self> {
+        #[cfg(target_os = "macos")]
         socket.set_write_timeout(Some(SAVE_TIMEOUT))?;
         let reader = socket.try_clone()?;
         let writer = socket.try_clone()?;
@@ -158,7 +164,7 @@ impl Link {
                         break;
                     }
                 }
-                let _ = writer.shutdown(Shutdown::Both);
+                close(&writer);
             })?;
         let closed = queue.clone();
         thread::Builder::new()
@@ -170,7 +176,7 @@ impl Link {
                     }
                 }
                 closed.close();
-                let _ = reader.shutdown(Shutdown::Both);
+                close(&reader);
             })?;
         Ok(Self {
             id: Uuid::new_v4(),
@@ -183,7 +189,7 @@ impl Link {
         self.queue.try_send(message).map_err(|_| {
             // A wedged helper must not block the recorder or lose a control
             // message and continue to play against stale state.
-            let _ = self.socket.shutdown(Shutdown::Both);
+            close(&self.socket);
             io::ErrorKind::BrokenPipe.into()
         })
     }
@@ -194,9 +200,12 @@ mod tests {
     use super::*;
 
     fn read(bytes: &[u8], allowed: &[u8]) -> io::Result<Message> {
-        let (mut writer, reader) = UnixStream::pair()?;
-        writer.write_all(bytes)?;
-        writer.shutdown(Shutdown::Write)?;
+        let (reader, writer) = Socket::pair()?;
+        (&writer).write_all(bytes)?;
+        #[cfg(target_os = "macos")]
+        writer.shutdown(std::net::Shutdown::Write)?;
+        #[cfg(target_os = "windows")]
+        drop(writer);
         Message::read(&reader, allowed)
     }
 

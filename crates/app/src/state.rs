@@ -270,7 +270,7 @@ impl AppState {
         self.finishing.contains_key(&id)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn saving_count(&self) -> usize {
         self.finishing.len()
     }

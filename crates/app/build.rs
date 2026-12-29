@@ -1,4 +1,13 @@
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        println!("cargo:rerun-if-changed=resources/windows.rc");
+        println!("cargo:rerun-if-changed=resources/AppIcon.ico");
+        embed_resource::compile_for("resources/windows.rc", ["audio-recorder"], embed_resource::NONE)
+            .manifest_required()
+            .expect("compile the Windows app icon");
+    }
+
     println!("cargo::rustc-check-cfg=cfg(sparkle)");
     println!("cargo::rerun-if-env-changed=AR_SPARKLE_DIR");
     println!("cargo::rerun-if-changed=src/updates.m");

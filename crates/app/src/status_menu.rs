@@ -112,7 +112,7 @@ fn dispatch(action: &str, key: &str, cx: &mut App) {
     };
     if let Some(source) = source {
         match state.update(cx, |s, cx| s.quick_record(source, cx)) {
-            Ok(QuickResult::Started) => {}
+            Ok(QuickResult::Started(id)) => tracing::debug!(%id, "Quick Record started"),
             Ok(QuickResult::AlreadyActive(id)) => {
                 cx.activate(true);
                 crate::session_window::open_session_window(id, cx);

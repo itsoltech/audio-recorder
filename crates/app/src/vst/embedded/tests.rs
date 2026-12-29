@@ -80,12 +80,18 @@ fn invalid_settings_and_relative_paths_fail_before_loading() -> HostResult<()> {
 
 #[test]
 fn worker_cannot_load_an_instance() {
-    let worker = std::thread::spawn(|| {
+    let load = || {
         Embedded::load(&VstPlugin {
             path: "not-an-absolute-path.vst3".into(),
             state: String::new(),
         })
-    });
+    };
+    #[cfg(target_os = "windows")]
+    {
+        register_ui_thread();
+        assert!(matches!(load(), Err(error) if error.contains("isolated take editor")));
+    }
+    let worker = std::thread::spawn(load);
     let result = worker.join().expect("worker exited cleanly");
     assert!(matches!(result, Err(error) if error.contains("main thread")));
 }

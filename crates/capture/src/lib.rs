@@ -5,6 +5,13 @@ mod devices;
 #[cfg(target_os = "macos")]
 mod macos;
 mod watch;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(target_os = "windows")]
+use windows as platform;
 
 use std::sync::Arc;
 
@@ -17,7 +24,8 @@ pub use devices::{DeviceInfo, list_inputs, list_outputs, open_input, open_output
 pub enum CaptureError {
     #[error("Not available on this system yet")]
     Unsupported,
-    #[error("Requires macOS 14.2 or later")]
+    #[cfg_attr(target_os = "windows", error("Requires Windows build 20348 or later"))]
+    #[cfg_attr(not(target_os = "windows"), error("Requires macOS 14.2 or later"))]
     OsTooOld,
     #[error("{0} is not running")]
     NotRunning(String),
@@ -71,11 +79,11 @@ pub trait CaptureStream {
 }
 
 pub fn capabilities() -> Capabilities {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        macos::capabilities()
+        platform::capabilities()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Capabilities {
             app_capture: false,
@@ -87,11 +95,11 @@ pub fn capabilities() -> Capabilities {
 
 /// Running applications that can be captured, playing ones first.
 pub fn list_apps() -> Vec<AppInfo> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        macos::list_apps()
+        platform::list_apps()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
@@ -110,11 +118,11 @@ pub fn list_installed_apps() -> Vec<AppInfo> {
 }
 
 pub fn open_app(app: &AppRef, shared: &Arc<SourceShared>) -> Result<Box<dyn CaptureStream>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        macos::open_app(app, shared)
+        platform::open_app(app, shared)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, shared);
         Err(CaptureError::Unsupported)
@@ -122,11 +130,11 @@ pub fn open_app(app: &AppRef, shared: &Arc<SourceShared>) -> Result<Box<dyn Capt
 }
 
 pub fn open_system(shared: &Arc<SourceShared>) -> Result<Box<dyn CaptureStream>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        macos::open_system(shared)
+        platform::open_system(shared)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = shared;
         Err(CaptureError::Unsupported)

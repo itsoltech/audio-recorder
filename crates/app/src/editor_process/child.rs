@@ -1,8 +1,9 @@
 use std::cell::Cell;
+#[cfg(target_os = "macos")]
 use std::fs::File;
 use std::io;
+#[cfg(target_os = "macos")]
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,8 @@ use ar_library::{Paths, ThemePref};
 use gpui_kit::*;
 
 use super::wire::{FROM_RECORDER, Link, Message};
-use super::{SAVE_TIMEOUT, stop_player};
+use super::{SAVE_TIMEOUT, Socket, stop_player};
+#[cfg(target_os = "macos")]
 use crate::player::relay;
 use crate::state::{AppState, GlobalAppState};
 use crate::{Quit, apply_theme, assets::Assets, take_editor, theme};
@@ -26,7 +28,7 @@ pub(super) struct Recorder {
 impl Global for Recorder {}
 
 impl Recorder {
-    pub(super) fn connect(socket: UnixStream) -> io::Result<(Self, async_channel::Receiver<Message>)> {
+    pub(super) fn connect(socket: Socket) -> io::Result<(Self, async_channel::Receiver<Message>)> {
         let (acks, replies) = mpsc::sync_channel(2);
         let (tx, rx) = async_channel::bounded(32);
         let link = Link::start(socket, FROM_RECORDER, move |message| match message {
@@ -48,6 +50,7 @@ impl Recorder {
     pub(super) fn will_play(&self) {
         let serial = self.playback.get().wrapping_add(1).max(1);
         self.playback.set(serial);
+        #[cfg(target_os = "macos")]
         relay::select(serial);
         let _ = self.link.send(Message::Play(serial));
     }
@@ -82,12 +85,13 @@ pub fn save(project: Option<&Timeline>, cx: &mut App) -> Result<(), String> {
     cx.global_mut::<Recorder>().save(project, SAVE_TIMEOUT)
 }
 
-fn socket(fd: impl AsFd, null: &File) -> io::Result<UnixStream> {
+#[cfg(target_os = "macos")]
+fn socket(fd: impl AsFd, null: &File) -> io::Result<Socket> {
     unsafe extern "C" {
         fn dup2(from: i32, to: i32) -> i32;
     }
     let fd = fd.as_fd();
-    let socket = UnixStream::from(fd.try_clone_to_owned()?);
+    let socket = Socket::from(fd.try_clone_to_owned()?);
     socket.peer_addr()?;
     // Keep only the close-on-exec copy. Plug-in stdio and any subprocesses
     // must not accidentally use or inherit the recorder's channel.
@@ -104,7 +108,8 @@ pub fn run() {
     }
 }
 
-pub(super) fn sockets() -> io::Result<(UnixStream, UnixStream)> {
+#[cfg(target_os = "macos")]
+pub(super) fn sockets() -> io::Result<(Socket, Socket)> {
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let audio = socket(io::stdout(), &null)?;
     let socket = socket(io::stdin(), &null)?;
@@ -112,8 +117,12 @@ pub(super) fn sockets() -> io::Result<(UnixStream, UnixStream)> {
 }
 
 fn start() -> io::Result<()> {
+    #[cfg(target_os = "macos")]
     let (socket, audio) = sockets()?;
+    #[cfg(target_os = "windows")]
+    let socket = Socket::inherited()?;
     let (entry, preference) = Message::initial(&socket)?;
+    #[cfg(target_os = "macos")]
     relay::install(audio)?;
     let id = entry.id;
     let (recorder, rx) = Recorder::connect(socket)?;
@@ -129,6 +138,9 @@ fn start() -> io::Result<()> {
     app.on_reopen(activate);
     app.run(move |cx| {
         init(cx);
+        #[cfg(target_os = "windows")]
+        crate::vst::embedded::register_ui_thread();
+        #[cfg(target_os = "macos")]
         cx.set_activation_policy(ActivationPolicy::Accessory);
         theme::install(cx);
         let state = cx.new(|_| {
@@ -140,11 +152,13 @@ fn start() -> io::Result<()> {
         cx.set_global(GlobalAppState(state));
         cx.set_global(recorder);
         apply_theme(preference, cx);
+        let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         cx.bind_keys([
-            KeyBinding::new("cmd-w", Quit, None),
-            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new(&format!("{modifier}-w"), Quit, None),
+            KeyBinding::new(&format!("{modifier}-q"), Quit, None),
         ]);
         cx.on_action(move |_: &Quit, cx| cx.defer(move |cx| take_editor::request_close(id, cx)));
+        #[cfg(target_os = "macos")]
         cx.set_menus(vec![Menu {
             name: "Recording Editor".into(),
             items: vec![MenuItem::action("Close Recording Editor", Quit)],

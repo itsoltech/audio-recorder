@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod app_picker;
 mod assets;
 mod audition;
@@ -6,7 +8,7 @@ mod components;
 mod edit_audio;
 mod edit_waveform;
 mod editor;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod editor_process;
 mod effects;
 mod graphs;
@@ -19,7 +21,7 @@ mod library_window;
 mod live;
 mod motion;
 mod player;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod quick;
 mod recordings;
 mod runtime;
@@ -35,9 +37,13 @@ mod ui;
 #[cfg(sparkle)]
 mod updates;
 mod vst;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod vst_paths;
+#[cfg(target_os = "windows")]
+mod windows_update;
 mod wires;
+
+use std::process::ExitCode;
 
 use std::sync::Mutex;
 
@@ -45,7 +51,7 @@ use ar_library::{APP_NAME, Paths, ThemePref};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::editor_process::has_open_editor;
 use crate::sessions_window::SessionsWindow;
 use crate::state::{AppState, GlobalAppState};
@@ -115,9 +121,9 @@ fn open_sessions_window(cx: &mut App) {
     };
     let result = open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
-            cx.set_global(SessionsWindowHandle(None));
             if cfg!(target_os = "macos") {
                 // On macOS the app keeps running in the Dock.
+                cx.set_global(SessionsWindowHandle(None));
                 return true;
             }
             request_quit(window, cx);
@@ -140,7 +146,7 @@ fn quit_now(cx: &mut App) {
     cx.quit();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn has_open_editor(_: &App) -> bool {
     false
 }
@@ -182,13 +188,26 @@ fn confirm_quit(cx: &mut App) {
     }
 }
 
-fn main() {
-    // The separately signed editor must never start capture, recovery, an
+fn main() -> ExitCode {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(status) = windows_update::install::dispatch() {
+            return status;
+        }
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_some_and(|mode| mode == "--ar-vst-render") {
+            let (Some(request), Some(response), None) = (args.next(), args.next(), args.next()) else {
+                return ExitCode::FAILURE;
+            };
+            return vst::render_windows::run(request.as_ref(), response.as_ref());
+        }
+    }
+    // The isolated editor must never start capture, recovery, an
     // updater or a second writer to the recording index.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if editor_process::is_editor() {
         editor_process::run();
-        return;
+        return ExitCode::SUCCESS;
     }
     // Read the local offset before any thread starts; `time` refuses later.
     let local_offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
@@ -209,7 +228,6 @@ fn main() {
     let instance_lock = if selftest_secs.is_some() { None } else { ar_library::acquire_instance_lock(&paths) };
     let primary = instance_lock.is_some();
     app.run(move |cx| {
-        let _lock = &instance_lock;
         init(cx);
         theme::install(cx);
         if let Some(secs) = selftest_secs {
@@ -282,8 +300,20 @@ fn main() {
         })
         .detach();
         open_sessions_window(cx);
+        #[cfg(target_os = "windows")]
+        if primary
+            && cx
+                .try_global::<SessionsWindowHandle>()
+                .is_some_and(|h| h.0.is_some())
+        {
+            windows_update::init(cx);
+            windows_update::install::ready();
+        }
         cx.activate(true);
     });
+    // The startup callback returns before the event loop finishes.
+    drop(instance_lock);
+    ExitCode::SUCCESS
 }
 
 /// Development aid: records system audio for `secs` seconds, logs the result
@@ -310,8 +340,8 @@ fn selftest(secs: u64, cx: &mut App) {
         Ok(target) => BlockKind::Application(ApplicationParams {
             app: Some(AppRef {
                 display_name: target.clone(),
-                bundle_id: target.contains('.').then(|| target.clone()),
-                executable: (!target.contains('.')).then_some(target),
+                bundle_id: (cfg!(target_os = "macos") && target.contains('.')).then(|| target.clone()),
+                executable: (!cfg!(target_os = "macos") || !target.contains('.')).then_some(target),
             }),
         }),
         Err(_) => BlockKind::SystemAudio,

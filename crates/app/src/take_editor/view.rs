@@ -4,6 +4,7 @@ use crate::{live::format_clock, theme};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 
@@ -34,6 +35,10 @@ fn rule(cx: &App) -> Div {
 
 fn button(id: &'static str, icon: Lucide, tip: &'static str) -> Button {
     Button::new(id).small().ghost().icon(icon).tooltip(tip)
+}
+
+fn shortcut(macos: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { macos } else { other }
 }
 
 impl TakeEditor {
@@ -117,12 +122,12 @@ impl TakeEditor {
                             .gap_1()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
-                                button("undo", Lucide::Undo2, "Undo (⌘Z)")
+                                button("undo", Lucide::Undo2, shortcut("Undo (⌘Z)", "Undo (Ctrl+Z)"))
                                     .disabled(busy || !h.is_some_and(History::can_undo))
                                     .on_click(cx.listener(|this, _, _, cx| this.change(Change::Undo, cx))),
                             )
                             .child(
-                                button("redo", Lucide::Redo2, "Redo (⇧⌘Z)")
+                                button("redo", Lucide::Redo2, shortcut("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"))
                                     .disabled(busy || !h.is_some_and(History::can_redo))
                                     .on_click(cx.listener(|this, _, _, cx| this.change(Change::Redo, cx))),
                             )
@@ -155,7 +160,13 @@ impl TakeEditor {
             .px_4()
             .gap_1()
             .child(tool(Lucide::Crop, "Trim", "Keep only the selection", Edit::Trim, partial))
-            .child(tool(Lucide::Scissors, "Cut", "Remove the selection (⌫)", Edit::Cut, partial))
+            .child(tool(
+                Lucide::Scissors,
+                "Cut",
+                shortcut("Remove the selection (⌫)", "Remove the selection (Delete)"),
+                Edit::Cut,
+                partial,
+            ))
             .child(rule(cx))
             .child(tool(Lucide::VolumeX, "Mute", "Silence the selection", Edit::Mute, selected))
             .child(tool(
@@ -239,6 +250,7 @@ impl TakeEditor {
                 key_button("play-edit", play, icon, !self.rack.dirty(), cx)
                     .justify_center()
                     .w(px(96.))
+                    .tooltip(|window, cx| Tooltip::new("Play or pause (Space)").build(window, cx))
                     .when_else(
                         !self.rack.playable(&h.now.timeline) || self.busy.is_some() && !playing,
                         |b| b.opacity(0.5),
@@ -296,7 +308,7 @@ impl TakeEditor {
                             .w(px(80.))
                             .small()
                             .label("Select all")
-                            .tooltip("Select all (⌘A)")
+                            .tooltip(shortcut("Select all (⌘A)", "Select all (Ctrl+A)"))
                             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(0..end), 0, cx))),
                     )
                 }
@@ -363,6 +375,7 @@ impl TakeEditor {
                 )
                 .w(px(160.))
                 .justify_center()
+                .tooltip(|window, cx| Tooltip::new(shortcut("Export (⌘E)", "Export (Ctrl+E)")).build(window, cx))
                 .when_else(
                     busy || !self.rack.ready(&h.now.timeline),
                     |b| b.opacity(0.5),
@@ -444,7 +457,7 @@ impl Render for TakeEditor {
             )
             .child(self.transport(h, playing, cx))
             .when(self.rack.open, |d| {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if self.rack.live.in_panel(self.rack.index)
                     && let Some(fx) = h.now.timeline.effects.get(self.rack.index)
                 {

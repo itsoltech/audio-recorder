@@ -9,6 +9,7 @@ use gpui_kit::Context;
 
 use crate::state::AppState;
 
+#[derive(Clone)]
 pub enum Source {
     Microphone,
     System,
@@ -17,14 +18,17 @@ pub enum Source {
 }
 
 impl Source {
-    fn template(self, format: RecordFormat) -> Session {
-        let label = match &self {
+    pub fn label(&self) -> &str {
+        match self {
             Self::Microphone => "Microphone",
             Self::System => "System Audio",
             Self::Mix => "Microphone + System Audio",
             Self::Application(app) => &app.display_name,
-        };
-        let mut session = Session::new(format!("Quick · {label}"));
+        }
+    }
+
+    fn template(self, format: RecordFormat) -> Session {
+        let mut session = Session::new(format!("Quick · {}", self.label()));
         let mic = BlockKind::InputDevice(InputDeviceParams {
             channels: ChannelSel::Mono { channel: 0 },
             ..Default::default()
@@ -94,7 +98,7 @@ fn matches_template(session: &Session, template: &Session) -> bool {
 }
 
 pub enum QuickResult {
-    Started,
+    Started(SessionId),
     AlreadyActive(SessionId),
 }
 
@@ -136,7 +140,7 @@ impl AppState {
             self.stop_session(id, cx);
             return Err(std::io::Error::other(reason));
         }
-        Ok(QuickResult::Started)
+        Ok(QuickResult::Started(id))
     }
 }
 
@@ -190,6 +194,22 @@ mod tests {
             assert!(outputs[0].folder.is_none());
             assert!(matches_template(&template.duplicate("Renamed"), &template));
         }
+    }
+
+    #[test]
+    fn quick_application_reuse_checks_the_windows_executable() {
+        let player = |exe: &str| {
+            Source::Application(AppRef {
+                display_name: "Player".into(),
+                executable: Some(exe.into()),
+                bundle_id: None,
+            })
+            .template(WAV)
+        };
+        let session = player("player.exe");
+        assert_eq!(session.name, "Quick · Player");
+        assert!(matches_template(&session, &player("player.exe")));
+        assert!(!matches_template(&session, &player("other.exe")));
     }
 
     #[test]

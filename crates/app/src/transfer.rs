@@ -45,7 +45,7 @@ pub fn export(id: SessionId, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// A session from another Mac must not silently redirect new recordings.
+/// A session from another computer must not silently redirect new recordings.
 async fn confirm_folders(session: &mut Session, cx: &mut AsyncWindowContext) -> Result<bool> {
     let folders: BTreeSet<_> = session
         .blocks
@@ -68,7 +68,7 @@ async fn confirm_folders(session: &mut Session, cx: &mut AsyncWindowContext) -> 
             window.prompt(
                 PromptLevel::Info,
                 "Where should this session save new recordings?",
-                Some(&format!("The session specifies these folders on the original Mac:\n{paths}")),
+                Some(&format!("This session uses these recording folders:\n{paths}")),
                 &["Use Default Folder", "Keep Saved Folders", "Cancel"],
                 cx,
             )

@@ -2,23 +2,28 @@
 //! editor reads the source recording and hosts the native controls. The
 //! offline render helper gets only plug-in state and private scratch audio.
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
-use std::process::{Child, Command, Stdio};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::process::{Child, Stdio};
 use std::sync::atomic::AtomicBool;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use ar_library::edits::MAX_VST_STATE_LEN;
 use ar_library::edits::VstPlugin;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::vst_paths;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod dock;
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "windows")]
+#[path = "vst/dock_windows.rs"]
+pub(crate) mod dock;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod embedded;
 #[cfg(target_os = "macos")]
 mod live;
+#[cfg(target_os = "windows")]
+pub(crate) mod render_windows;
 #[cfg(target_os = "macos")]
 pub use live::LiveHost;
 
@@ -31,7 +36,7 @@ pub struct Events {
 }
 
 pub fn discover() -> Vec<PathBuf> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let mut paths = Vec::new();
         for root in vst_paths::roots() {
@@ -40,21 +45,30 @@ pub fn discover() -> Vec<PathBuf> {
         paths.sort_by_cached_key(|p| name(p).to_lowercase());
         paths
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Vec::new()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn visit(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(items) = dir.read_dir() else { return };
     for item in items.flatten() {
-        if !item.file_type().is_ok_and(|t| t.is_dir()) {
+        let Ok(kind) = item.file_type() else { continue };
+        if kind.is_symlink() {
             continue;
         }
         let path = item.path();
         if path.extension().is_some_and(|s| s.eq_ignore_ascii_case("vst3")) {
+            #[cfg(target_os = "windows")]
+            if !vst_paths::is_plugin(&path) {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if !kind.is_dir() {
+                continue;
+            }
             out.push(path);
-        } else if depth < 6 {
+        } else if kind.is_dir() && depth < 6 {
             visit(&path, depth + 1, out);
         }
     }
@@ -68,10 +82,10 @@ pub fn name(path: &Path) -> String {
 }
 
 #[cfg(not(target_os = "macos"))]
-const UNSUPPORTED: &str = "VST3 effects require macOS.";
+const UNSUPPORTED: &str = "VST3 playback requires an isolated Windows or macOS editor.";
 
 #[cfg(not(target_os = "macos"))]
-pub struct LiveHost;
+pub enum LiveHost {}
 
 #[cfg(not(target_os = "macos"))]
 impl LiveHost {
@@ -80,54 +94,56 @@ impl LiveHost {
     }
 
     pub fn open(&self) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn close(&self) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn poll(&self) -> Result<Events, String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn reset(&self, _: u64) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn pause(&self) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn process(&self, _: &mut [f32]) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+        match *self {}
     }
 
     pub fn latency(&self) -> u32 {
-        0
+        match *self {}
     }
 
     pub fn is_stopped(&self) -> bool {
-        true
+        match *self {}
     }
 
-    pub fn terminate(&self) {}
+    pub fn terminate(&self) {
+        match *self {}
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn render(_: &VstPlugin, _: &Path, _: &Path, _: u64, _: &AtomicBool) -> Result<(), String> {
     Err(UNSUPPORTED.into())
 }
 
 /// Owned by a background worker, including during cancellation and teardown.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 struct Helper {
     child: Child,
     temp: tempfile::TempDir,
     label: String,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl Drop for Helper {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -135,36 +151,46 @@ impl Drop for Helper {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn stopped(label: &str) -> String {
     format!("{label} stopped unexpectedly. Bypass it or choose another plug-in.")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn spawn(plugin: &VstPlugin, audio: Option<(&Path, &Path, u64)>, stdin: Stdio) -> Result<Helper, String> {
     let label = name(&plugin.path);
     if !vst_paths::allowed(&plugin.path) {
         return Err(format!("{label} is missing or outside the VST3 folders. Bypass or remove it to continue."));
     }
-    let helper = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("ar-vst3-host");
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let request = temp.path().join("request.json");
     let response = temp.path().join("response.json");
     let (input, output, frames) = audio.unwrap_or((Path::new(""), Path::new(""), 0));
     let payload = serde_json::json!({"plugin":plugin,"input":input,"output":output,"frames":frames});
     std::fs::write(&request, payload.to_string()).map_err(|e| e.to_string())?;
-    let mut command = Command::new(helper);
-    // Do not leak credentials or other application environment to plug-ins.
-    command.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
-    for key in ["HOME", "TMPDIR", "USER", "LANG", "LOGNAME", "__CF_USER_TEXT_ENCODING"] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let helper = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("ar-vst3-host");
+        let mut command = std::process::Command::new(helper);
+        // Do not leak credentials or other application environment to plug-ins.
+        command.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        for key in ["HOME", "TMPDIR", "USER", "LANG", "LOGNAME", "__CF_USER_TEXT_ENCODING"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
         }
-    }
+        command.arg(if audio.is_some() { "render" } else { "live" });
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = crate::editor_process::command().map_err(|e| e.to_string())?;
+        command.arg("--ar-vst-render");
+        command
+    };
     let child = command
-        .arg(if audio.is_some() { "render" } else { "live" })
         .arg(request)
         .arg(&response)
         .current_dir(temp.path())
@@ -176,7 +202,7 @@ fn spawn(plugin: &VstPlugin, audio: Option<(&Path, &Path, u64)>, stdin: Stdio) -
     Ok(Helper { child, temp, label })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn response(helper: &Helper) -> Result<serde_json::Value, String> {
     use std::io::Read;
 
@@ -199,7 +225,7 @@ fn response(helper: &Helper) -> Result<serde_json::Value, String> {
     Ok(value)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn render(plugin: &VstPlugin, input: &Path, output: &Path, frames: u64, cancel: &AtomicBool) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};

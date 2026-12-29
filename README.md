@@ -5,9 +5,9 @@ everything the system plays and from input devices, sends it through a
 graph of processing modules and records it to files. It is written in
 Rust with [GPUI](https://www.gpui.rs) and [gpui-kit](https://crates.io/crates/gpui-kit).
 
-The project is in early development. Release builds target Apple silicon
-on macOS 15 or later. Windows (WASAPI process loopback) and Linux (PipeWire)
-backends are planned.
+[Download Audio Recorder](https://github.com/nixuuu/audio-recorder-releases/releases/latest)
+for macOS 15 or later on Apple silicon or [Windows 11 x64](#windows-11-x64).
+Linux application and system capture are planned.
 
 ## What it does
 
@@ -124,10 +124,11 @@ draft. **Apply** saves the settings. **Discard** restores the last
 saved values. A draft is lost when you close the editor. Normalizing with
 effects enabled adds a gain stage at the end of the chain.
 
-The editor scans `/Library/Audio/Plug-Ins/VST3` and
+On macOS the editor scans `/Library/Audio/Plug-Ins/VST3` and
 `~/Library/Audio/Plug-Ins/VST3` without executing plug-ins. Use native
-Apple silicon VST3 effects with stereo input and output at 48 kHz. Only
-load software you trust. Plug-ins have your file access.
+Apple silicon effects on Mac and x64 effects on Windows. The editor supports
+stereo input and output at 48 kHz. Only load software you trust. Plug-ins
+have your file access.
 
 **Audition a VST3 effect**
 
@@ -137,19 +138,20 @@ load software you trust. Plug-ins have your file access.
 2. Adjust the controls while listening. **Bypass** temporarily skips the
    effect. **Enable** brings it back. Press **Space** to pause or resume.
 3. Scroll inside a large panel or choose **Pop out** for a separate
-   window. Click **Dock** or the red window button to return it to the
+   window. Click **Dock** or the window close button to return it to the
    editor. The same plug-in keeps running as you move it.
 4. Click **Close & save** to keep your settings and enable export.
-   Playback can continue. **⌘Z** undoes the change.
+   Playback can continue. **⌘Z** on macOS or **Ctrl+Z** on Windows undoes the change.
 
 When reopening a recording, choose **Load plug-in** for each plug-in
 you trust, or **Load & open…** to go straight to its controls. Bypass
 or remove unavailable plug-ins to continue.
 
-In the macOS app, each recording editor runs in its own process. If a
+On macOS and Windows, each recording editor runs in its own process. If a
 plug-in crashes, you can reopen the recording from the library. Unsaved
-adjustments may be lost, but recording continues in the main app. The
-main app also plays the preview so its system audio capture excludes it.
+adjustments may be lost, but recording continues in the main app. On
+macOS the main app plays the preview to exclude it from system capture.
+Windows excludes the entire process tree, including the editor.
 
 With VST3 enabled, preview streams through the chain in real time. The
 waveform shows the edit before the effects. Seeking and loop restarts
@@ -190,9 +192,57 @@ will postpone the restart.
 The app contacts GitHub for updates only when you request a check.
 Recordings and session data stay on your Mac. Local builds omit the update
 menu unless configured with a public key and release repository.
-See [Publishing macOS releases](docs/releases.md) for setup and local tests.
+See [Publishing releases](docs/releases.md) for setup and local tests.
 
-## Requirements
+## Windows 11 x64
+
+Download the ZIP ending in `-windows-x64.zip` from the
+[latest release](https://github.com/nixuuu/audio-recorder-releases/releases/latest).
+Extract the whole ZIP to a writable local folder and run **Audio Recorder.exe**
+as a standard user. The EXE has no Authenticode signature. Windows may
+show an unknown publisher warning.
+
+To build from source, use the x64 MSVC Rust toolchain, Visual Studio Build Tools with **Desktop
+development with C++**, the Windows SDK (including `rc.exe` and `fxc.exe`)
+and CMake. In Developer PowerShell, run these commands from the repository root.
+
+```powershell
+cargo run --locked -p audio-recorder
+# Build the optimized executable with the Windows icon and package a local ZIP.
+.\scripts\bundle-windows.ps1
+```
+
+In **Sessions**, use **Quick Record** or create a session to route audio
+manually. **App Source** captures a running application and its children
+through WASAPI. Select the app again if its executable changes. **System
+Mix** excludes Audio Recorder and its child processes. Both require
+Windows build 20348 or newer. For a microphone, allow desktop apps in
+**Settings → Privacy & security → Microphone**.
+
+Use **Ctrl+L** to open the library, **E** to edit a recording and **Ctrl+E**
+to export. The editor scans the system and per-user Common Files folders
+for VST3 effects, normally `%CommonProgramFiles%\VST3` and
+`%LOCALAPPDATA%\Programs\Common\VST3`. Use **Pop out** to move an effect
+to its own window and **Dock** to bring it back. See
+[Effects in the recording editor](#effects-in-the-recording-editor).
+
+Open **Sessions → Settings → Check for Updates…** to check GitHub.
+When a newer version is available, stop recording, wait
+for saving to finish and close the recording editors. **Download and Restart**
+verifies the signed release information and the EXE before replacing the
+portable app. The updater leaves the library and audio files in place.
+
+Run `cargo test --locked --workspace` for the automated tests. The optional
+command below plays two quiet tones for three seconds and checks that
+application capture includes only the selected source. It does not open the
+microphone. On a quiet test desktop, set `$env:AR_TEST_SYSTEM_MIX = "1"` to
+also test the system mix in memory. This reads all other system audio.
+
+```powershell
+cargo test --locked -p ar-capture --test windows_loopback -- --ignored
+```
+
+## macOS requirements
 
 - macOS 15 or later
 - [rustup](https://rustup.rs); it installs the toolchain pinned in
@@ -200,7 +250,7 @@ See [Publishing macOS releases](docs/releases.md) for setup and local tests.
 - Xcode Command Line Tools (`xcode-select --install`)
 - CMake, which builds the bundled libopus (`brew install cmake`)
 
-## Build and run
+## Build and run on macOS
 
 ```sh
 scripts/bundle-macos.sh debug    # target/debug/Audio Recorder.app
@@ -252,7 +302,8 @@ Warnings are errors: the lint policy lives in `[workspace.lints]` in the
 root `Cargo.toml` and covers clippy's `pedantic` group and a few
 restriction lints. To silence a lint in one place, use
 `#[expect(lint, reason = "...")]`, not `allow`. CI runs formatting,
-license, clippy and test checks on macOS 15.
+license, clippy and test checks on macOS 15. Windows CI checks the MSVC
+build and runs the native tests on main and release tags.
 
 Tools that need no audio devices or permissions:
 

@@ -13,6 +13,8 @@ use crate::components::{Hint, OptionRow, Title};
 use crate::{theme, vst};
 use gpui_kit::component::tooltip::Tooltip;
 
+const VST3_AVAILABLE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
 fn name(kind: &EffectKind) -> String {
     match kind {
         EffectKind::Block(b) => b.title().into(),
@@ -42,6 +44,9 @@ impl TakeEditor {
                         menu = menu.item(item(EffectKind::Block(block)));
                     }
                 }
+                if !VST3_AVAILABLE {
+                    return menu;
+                }
                 menu = menu
                     .separator()
                     .label(if paths.is_empty() { "No VST3 plug-ins found" } else { "VST3" });
@@ -61,7 +66,7 @@ impl TakeEditor {
 
     // Use the entire rack width for the native editor. Keep the waveform,
     // loop and transport visible even for fixed-size plug-ins.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn native_panel(&self, fx: &Effect, available: Pixels, cx: &Context<Self>) -> Div {
         let live = &self.rack.live;
         let floating = live.native.floating();
@@ -235,6 +240,9 @@ impl TakeEditor {
                 ),
             );
         };
+        // A saved edit can contain a plug-in from another platform. Keep
+        // bypass and removal available so the rest of the edit is usable.
+        let unsupported = !VST3_AVAILABLE && matches!(fx.kind, EffectKind::Vst3(_));
         let scope = fx
             .range
             .as_ref()
@@ -256,6 +264,7 @@ impl TakeEditor {
                 Button::new("fx-range")
                     .small()
                     .label("Use selection")
+                    .when(unsupported, Styled::hidden)
                     .disabled(disabled || h.now.selection.is_none() || h.now.selection == fx.range)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let range = this.history.as_ref().and_then(|h| h.now.selection.clone());
@@ -266,6 +275,7 @@ impl TakeEditor {
                 Button::new("fx-full")
                     .small()
                     .label("Full edit")
+                    .when(unsupported, Styled::hidden)
                     .disabled(disabled || fx.range.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.modify(|fx, i| fx[i].range = None, cx))),
             )
@@ -276,6 +286,7 @@ impl TakeEditor {
                     .w(px(84.))
                     .icon(Lucide::Power)
                     .label(if fx.enabled && !comparing { "Bypass" } else { "Enable" })
+                    .when(unsupported && !fx.enabled, Styled::hidden)
                     .selected(comparing)
                     .when(phase.is_some(), |b| b.tooltip("Temporarily bypass this plug-in while adjusting it"))
                     .disabled(disabled && phase != Some(Phase::Open))
@@ -329,7 +340,9 @@ impl TakeEditor {
                 .child(Title::new(format!("Gain  {:+.2} dB", 20. * g.log10()))),
             EffectKind::Vst3(plugin) => {
                 let body = body.items_center().gap_2();
-                if self.rack.live.unsaved.is_some() {
+                if unsupported {
+                    body.child(Hint::new("VST3 effects require Windows or macOS.").text_sm())
+                } else if self.rack.live.unsaved.is_some() {
                     body.child(
                         h_flex()
                             .gap_2()
@@ -406,14 +419,30 @@ impl TakeEditor {
     pub(super) fn status(&self, h: &History, cx: &Context<Self>) -> Div {
         let row = h_flex().gap_2().flex_1().min_w_0();
         let pending = self.rack.pending(&h.now.timeline).next();
-        let retry = self.busy.is_none() && !self.rack.live.editing() && !self.rack.ready(&h.now.timeline);
+        let retry = self.busy.is_none()
+            && !self.rack.live.editing()
+            && !self.rack.ready(&h.now.timeline)
+            && (VST3_AVAILABLE || pending.is_none());
+        let retry_hint = if VST3_AVAILABLE {
+            "Effects unavailable. Retry or bypass the affected plug-in."
+        } else {
+            "Effects unavailable. Retry processing."
+        };
         let status = self
             .busy
             .map(str::to_owned)
             .or_else(|| self.error.clone())
             .or_else(|| self.message.clone())
-            .or_else(|| pending.map(|path| format!("Load or bypass {} to continue.", vst::name(path))))
-            .or_else(|| retry.then(|| "Effects unavailable. Retry or bypass the affected plug-in.".into()));
+            .or_else(|| {
+                pending.map(|path| {
+                    if VST3_AVAILABLE {
+                        format!("Load or bypass {} to continue.", vst::name(path))
+                    } else {
+                        format!("Bypass or remove {} in Effects to continue.", vst::name(path))
+                    }
+                })
+            })
+            .or_else(|| retry.then(|| retry_hint.into()));
         let Some(status) = status else {
             let original = h.now.timeline.source_frames();
             return row.when(original != h.now.timeline.frames(), |d| {

@@ -37,6 +37,7 @@ const CHAIN_OUTPUTS: usize = 2;
 pub struct SessionsWindow {
     /// Right-click menu of a session and where it was opened.
     menu: Option<(Entity<ConsoleMenu>, Point<Pixels>, Subscription)>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
     _tick: Task<()>,
 }
@@ -230,6 +231,7 @@ impl SessionsWindow {
         });
         Self {
             menu: None,
+            scroll: ScrollHandle::new(),
             _subs: subs,
             _tick: tick,
         }
@@ -321,32 +323,48 @@ impl SessionsWindow {
                     crate::apply_theme(t, cx);
                     window.refresh();
                 });
-            dialog.title("Settings").w(px(520.)).child(
-                Form::vertical()
-                    .gap_3()
-                    .child(Field::new().label("Takes folder").child(folder))
-                    .child(
-                        Field::new()
-                            .label("Default format for new recorders")
-                            .child(formats),
-                    )
-                    .child(Field::new().label("Appearance").child(themes))
-                    .child(
-                        Field::new().label("Calls").child(
-                            Switch::new("suggest-recording")
-                                .label("Suggest recording when an app in a session starts a call")
-                                .checked(settings.suggest_recording)
-                                .on_change(|checked, window, cx| {
-                                    let checked = *checked;
-                                    AppState::global(cx).update(cx, |s, cx| {
-                                        s.settings.suggest_recording = checked;
-                                        s.save_settings(cx);
-                                    });
-                                    window.refresh();
+            let form = Form::vertical()
+                .gap_3()
+                .child(Field::new().label("Takes folder").child(folder))
+                .child(
+                    Field::new()
+                        .label("Default format for new recorders")
+                        .child(formats),
+                )
+                .child(Field::new().label("Appearance").child(themes))
+                .child(
+                    Field::new().label("Calls").child(
+                        Switch::new("suggest-recording")
+                            .label("Suggest recording when an app in a session starts a call")
+                            .checked(settings.suggest_recording)
+                            .on_change(|checked, window, cx| {
+                                let checked = *checked;
+                                AppState::global(cx).update(cx, |s, cx| {
+                                    s.settings.suggest_recording = checked;
+                                    s.save_settings(cx);
+                                });
+                                window.refresh();
+                            }),
+                    ),
+                );
+            #[cfg(target_os = "windows")]
+            let form = form.child(
+                Field::new().child(
+                    h_flex()
+                        .justify_between()
+                        .child(Hint::new(concat!("Audio Recorder ", env!("CARGO_PKG_VERSION"))))
+                        .child(
+                            Button::new("check-updates")
+                                .small()
+                                .label("Check for Updates…")
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                    window.defer(cx, crate::windows_update::check);
                                 }),
                         ),
-                    ),
-            )
+                ),
+            );
+            dialog.title("Settings").w(px(520.)).child(form)
         });
     }
 
@@ -356,8 +374,80 @@ impl SessionsWindow {
         cx.notify();
     }
 
-    /// Title, how many sessions there are and run, settings and New session.
-    fn render_bar(cards: &[Card], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    #[cfg(target_os = "windows")]
+    fn quick_record(&self, cx: &App) -> impl IntoElement + use<> {
+        use crate::quick::{QuickResult, Source};
+        use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+
+        let scroll = self.scroll.clone();
+        Button::new("quick-record")
+            .small()
+            .h(px(crate::components::buttons::BUTTON_H))
+            .icon(Icon::new(Lucide::CircleDot).text_color(theme::console(cx).record))
+            .label("Quick Record")
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                let item = |source: Source, icon: Icon| {
+                    let scroll = scroll.clone();
+                    PopupMenuItem::new(source.label().to_owned())
+                        .icon(icon)
+                        .on_click(move |_, window, cx| {
+                            let state = AppState::global(cx);
+                            if let Source::Application(app) = &source
+                                && !state.read(cx).apps.iter().any(|a| a.app == *app)
+                            {
+                                window.push_notification(
+                                    (NotificationType::Warning, "This application is no longer running."),
+                                    cx,
+                                );
+                                return;
+                            }
+                            match state.update(cx, |s, cx| s.quick_record(source.clone(), cx)) {
+                                Ok(QuickResult::Started(id)) => {
+                                    // Reused quick sessions can be anywhere in the list.
+                                    if let Some(i) = state.read(cx).sessions.iter().position(|s| s.id == id) {
+                                        scroll.scroll_to_item(i);
+                                    }
+                                }
+                                Ok(QuickResult::AlreadyActive(id)) => open_session_window(id, cx),
+                                Err(e) => window.push_notification(
+                                    (NotificationType::Warning, format!("Could not start Quick Record: {e}")),
+                                    cx,
+                                ),
+                            }
+                        })
+                };
+                let state = AppState::global(cx).read(cx);
+                let caps = ar_capture::capabilities();
+                let mut menu = menu
+                    .scrollable(true)
+                    .min_w(px(248.))
+                    .max_w(px(320.))
+                    .label(format!("Quick Record · {}", state.settings.default_format.label()))
+                    .item(item(Source::Microphone, IconName::Mic.into()));
+                if caps.system_capture {
+                    menu = menu
+                        .item(item(Source::System, Lucide::Volume2.into()))
+                        .item(item(Source::Mix, Lucide::AudioLines.into()));
+                }
+                if caps.app_capture && !state.apps.is_empty() {
+                    menu = menu.separator().label("Running applications");
+                    for app in &state.apps {
+                        let icon = if app.playing { Lucide::Volume2 } else { Lucide::AppWindow };
+                        menu = menu.item(item(Source::Application(app.app.clone()), icon.into()));
+                    }
+                }
+                menu
+            })
+    }
+
+    /// Title, session counts and controls.
+    fn render_bar(
+        cards: &[Card],
+        quick: Option<AnyElement>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let c = theme::console(cx);
         let active = cards.iter().filter(|card| card.transport.active()).count();
@@ -372,33 +462,44 @@ impl SessionsWindow {
         } else {
             ("active", c.led_green)
         };
+        // On Windows, reserve space for Quick Record and the caption
+        // buttons. Collapse secondary labels first at the 560 px minimum.
+        let width = window.viewport_size().width;
+        let available = if quick.is_some() { width - px(180.) } else { width };
+        let compact = quick.is_some() && width < px(740.);
+        let narrow = quick.is_some() && width < px(650.);
+        let import = if compact {
+            icon_key("import", Lucide::FolderOpen, cx)
+        } else {
+            key_button("import", "Import…", Lucide::FolderOpen, false, cx)
+        };
         TitleBar::new()
             .h(px(BAR_H))
-            .pr(px(10.))
+            .gap(px(10.))
             .bg(theme.title_bar)
             .child(
                 h_flex()
                     .h_full()
                     .flex_1()
-                    .gap(px(10.))
+                    .gap(px(if compact { 5. } else { 10. }))
                     .child(Title::new("Sessions"))
-                    .when(
-                        !cards.is_empty() && window.viewport_size().width >= px(if active == 0 { 620. } else { 694. }),
-                        |d| d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm()),
-                    )
+                    .when(!cards.is_empty() && available >= px(if active == 0 { 620. } else { 694. }), |d| {
+                        d.child(Hint::new(ui::plural(cards.len(), "session")).text_sm())
+                    })
                     .when(active > 0, |d| {
+                        let label = if narrow { active.to_string() } else { format!("{active} {activity}") };
                         d.child(
                             h_flex()
                                 .gap(px(6.))
                                 .child(Led::new(led))
-                                .child(Hint::new(format!("{active} {activity}")).text_sm()),
+                                .child(Hint::new(label).text_sm()),
                         )
                     })
                     .child(div().flex_1())
                     .child(
                         Button::new("library")
                             .icon(Icon::new(Lucide::CassetteTape))
-                            .when(window.viewport_size().width >= px(665.), |b| b.label("Library"))
+                            .when(available >= px(665.), |b| b.label("Library"))
                             .small()
                             .ghost()
                             .tooltip("Recordings library")
@@ -413,13 +514,15 @@ impl SessionsWindow {
                             .on_click(|_, window, cx| Self::settings(window, cx)),
                     )
                     .child(
-                        key_button("import", "Import…", Lucide::FolderOpen, false, cx)
+                        import
                             .tooltip(|window, cx| Tooltip::new("Import session from JSON").build(window, cx))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, cx| crate::transfer::import(window, cx)),
                     )
+                    .children(quick)
                     .child(
-                        key_button("new", "New session", IconName::Plus, true, cx)
+                        key_button("new", if narrow { "New" } else { "New session" }, IconName::Plus, true, cx)
+                            .when(narrow, |d| d.tooltip(|w, cx| Tooltip::new("New session").build(w, cx)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, _, cx| crate::new_session(cx)),
                     ),
@@ -677,7 +780,11 @@ impl Render for SessionsWindow {
             (s.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), s.load_errors.clone())
         };
         let cards: Vec<Card> = ids.iter().filter_map(|id| card(*id, cx)).collect();
-        let bar = Self::render_bar(&cards, window, cx).into_any_element();
+        #[cfg(target_os = "windows")]
+        let quick = Some(self.quick_record(cx).into_any_element());
+        #[cfg(not(target_os = "windows"))]
+        let quick = None;
+        let bar = Self::render_bar(&cards, quick, window, cx).into_any_element();
         let body = if cards.is_empty() {
             Self::render_empty(cx).into_any_element()
         } else {
@@ -687,6 +794,7 @@ impl Render for SessionsWindow {
                 .collect();
             v_flex()
                 .id("sessions")
+                .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

@@ -1,22 +1,38 @@
-//! VST3 setup shared by the isolated take editor and the render helper.
+//! VST3 setup shared by the take editor and the render helper.
 use ar_library::edits::{MAX_VST_STATE_LEN, VstPlugin};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use vst3_host::{Plugin, ProcessMode, RestartFlags, SpeakerArrangement, Vst3Host};
 
-pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(super) const RATE: f64 = 48_000.0;
-pub(super) const BLOCK: usize = 512;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) const RATE: f64 = 48_000.0;
+pub(crate) const BLOCK: usize = 512;
 
-pub(super) fn load(plugin: &VstPlugin, mode: ProcessMode) -> Result<Plugin> {
+/// Bound the lifetime of Objective-C temporaries, including on audio workers.
+pub(crate) fn with_pool<T>(run: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| run())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        run()
+    }
+}
+
+pub(crate) fn load(plugin: &VstPlugin, mode: ProcessMode) -> Result<Plugin> {
     if plugin.state.len() > MAX_VST_STATE_LEN {
         return Err("The saved VST3 settings are too large.".into());
     }
     let state = BASE64_STANDARD
         .decode(&plugin.state)
         .map_err(|_| "Invalid saved VST3 settings.")?;
-    if !crate::vst_paths::allowed(&plugin.path) {
-        return Err("The plug-in is missing or outside the VST3 folders.".into());
-    }
+    #[cfg(target_os = "macos")]
+    let path = crate::vst_paths::allowed(&plugin.path).then_some(&plugin.path);
+    // The Windows resolver prefers a binary matching the bundle name. Use
+    // the same canonical bundle name we checked even through a junction.
+    #[cfg(target_os = "windows")]
+    let path = crate::vst_paths::checked_path(&plugin.path);
+    let path = path.ok_or("The plug-in is missing or outside the VST3 folders.")?;
 
     let mut host = Vst3Host::builder()
         .sample_rate(RATE)
@@ -26,7 +42,7 @@ pub(super) fn load(plugin: &VstPlugin, mode: ProcessMode) -> Result<Plugin> {
         // An offline render must never create an editor, even for probing.
         .probe_editor_on_load(mode == ProcessMode::Realtime)
         .build()?;
-    let mut effect = host.load_plugin(&plugin.path)?;
+    let mut effect = host.load_plugin(path)?;
     if !state.is_empty() {
         effect.load_state(&state)?;
     }
@@ -64,7 +80,7 @@ fn negotiate_stereo(effect: &mut Plugin) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn service(effect: &mut Plugin) -> Result<RestartFlags> {
+pub(crate) fn service(effect: &mut Plugin) -> Result<RestartFlags> {
     let flags = effect.service_host_requests()?;
     if flags.reload_component() {
         return Err("The plug-in requested a reload. Reopen it and try again.".into());

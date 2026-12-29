@@ -1,17 +1,16 @@
 //! One persistent processor per effect slot in the isolated take editor.
-//! `AppKit` owns its lifetime. Only the decoder worker advances the playing
+//! The UI thread owns its lifetime. Only the decoder worker advances the playing
 //! transport, including while a native editor runs a nested event loop.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use ar_library::edits::VstPlugin;
-use objc2::{MainThreadMarker, rc::autoreleasepool};
 use vst3_host::{AudioBuffers, ControlLink, Plugin, ProcessMode, TransportPosition, WindowHandle};
 
 #[path = "../vst_setup.rs"]
-mod setup;
-use setup::{BLOCK, RATE, Result as HostResult};
+pub(super) mod setup;
+use setup::{BLOCK, RATE, Result as HostResult, with_pool};
 
 #[cfg(test)]
 mod tests;
@@ -35,8 +34,24 @@ struct Processor {
     refresh: Option<mpsc::Sender<bool>>,
 }
 
-fn main_thread() -> Result<MainThreadMarker, String> {
-    MainThreadMarker::new().ok_or_else(|| "The VST3 editor requires the main thread.".into())
+#[cfg(target_os = "windows")]
+static UI_THREAD: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+/// Called from GPUI's launch callback, after GPUI initializes OLE on this thread.
+#[cfg(target_os = "windows")]
+pub fn register_ui_thread() {
+    let id = std::thread::current().id();
+    assert_eq!(*UI_THREAD.get_or_init(|| id), id);
+}
+
+fn main_thread() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let on_main = objc2::MainThreadMarker::new().is_some();
+    #[cfg(target_os = "windows")]
+    let on_main = UI_THREAD.get() == Some(&std::thread::current().id());
+    on_main
+        .then_some(())
+        .ok_or_else(|| "The VST3 editor requires the main thread.".into())
 }
 
 fn latency(effect: &Plugin) -> HostResult<u32> {
@@ -53,7 +68,7 @@ impl Embedded {
         if !crate::editor_process::is_editor() {
             return Err("VST3 preview requires the isolated take editor.".into());
         }
-        autoreleasepool(|_| -> HostResult<Self> {
+        with_pool(|| -> HostResult<Self> {
             let mut effect = setup::load(plugin, ProcessMode::Realtime)?;
             effect.refresh_metadata()?;
             let latency = latency(&effect)?;
@@ -93,7 +108,7 @@ impl Embedded {
     }
 
     fn with_processor<T>(&self, run: impl FnOnce(&mut Processor) -> HostResult<T>) -> Result<T, String> {
-        autoreleasepool(|_| {
+        with_pool(|| {
             let mut slot = self.processor.lock().map_err(|_| STOPPED)?;
             let processor = slot.as_mut().filter(|_| !self.is_stopped()).ok_or(STOPPED)?;
             run(processor).map_err(|error| {
@@ -119,7 +134,7 @@ impl Embedded {
 
     fn control(&self) -> Result<ControlLink, String> {
         main_thread()?;
-        // Even a failed or panicked decoder must let AppKit detach the view
+        // Even a failed or panicked decoder must let the UI detach the view
         // while its borrowed parent is still alive. Only clone the link here.
         self.processor
             .lock()
@@ -152,6 +167,17 @@ impl Embedded {
             // The decoder may have failed while open_editor was running.
             let _ = control.close_editor();
         })
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn set_scale_factor(&self, scale: f32) {
+        // The view may decline DPI changes. Any resulting resize request
+        // goes through tick() like an ordinary plug-in resize.
+        if !self.is_stopped()
+            && let Ok(control) = self.control()
+        {
+            let _ = control.set_editor_scale_factor(scale);
+        }
     }
 
     pub fn detach(&self) -> Result<String, String> {
@@ -204,10 +230,10 @@ impl Embedded {
         })
     }
 
-    /// Take the sole native instance out of the shared slot on `AppKit`.
+    /// Take the sole native instance out of the shared slot on the UI thread.
     /// Any decoder still holding an Arc sees an empty, stopped slot.
     pub fn terminate(&self) {
-        assert!(MainThreadMarker::new().is_some(), "VST3 teardown requires AppKit");
+        main_thread().expect("VST3 teardown requires the UI thread");
         self.stopped.store(true, Ordering::Release);
         let processor = self
             .processor
@@ -215,7 +241,7 @@ impl Embedded {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if let Some(mut p) = processor {
-            autoreleasepool(move |_| {
+            with_pool(move || {
                 p.refresh.take();
                 let _ = p.effect.close_editor();
                 let _ = p.effect.stop_processing();
@@ -264,7 +290,7 @@ impl Embedded {
             })?;
             if let Some((start, result)) = refresh {
                 // A few effects discover latency only in their first playing
-                // block. Give AppKit one tick to refresh metadata, without
+                // block. Give the UI one tick to refresh metadata, without
                 // holding the processor lock or waiting out a modal dialog.
                 let replay = result.recv_timeout(Duration::from_millis(45)).ok();
                 self.with_processor(|p| {

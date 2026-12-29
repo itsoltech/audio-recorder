@@ -27,19 +27,37 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 file-rotate.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 async-channel = "2.5.0"
 serde_json.workspace = true
 vst3-host = { version = "=0.13.0", default-features = false }
 base64 = "0.22"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = "0.3"
 # Native About panel and call suggestion window shadow.
 objc2 = "0.6"
 objc2-app-kit = "0.3.2"
-raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+serde.workspace = true
+sha2 = "0.10"
+ring = "0.17"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security",
+    "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO",
+    "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Controls",
+    "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging", "Win32_Networking_WinHttp",
+] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+embed-resource = "3"
 
 [lints]
 workspace = true

@@ -1,7 +1,8 @@
 use std::env;
 use std::io::{self, Read, Write};
+#[cfg(target_os = "macos")]
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use ar_library::edits::{Edit, Effect, EffectKind, Timeline, VstPlugin};
 use ar_library::{Library, Paths, RecordingEntry, RecordingMetadata, RecordingStatus, ThemePref};
 use uuid::Uuid;
 
-use super::{Link, Message, Process, SAVE_TIMEOUT, child, commit, wire};
+use super::{Link, Message, Process, SAVE_TIMEOUT, Socket, child, commit, wire};
 
 fn entry() -> RecordingEntry {
     RecordingEntry {
@@ -89,18 +90,25 @@ fn damaged_effects_or_extra_fields_cannot_silently_replace_edits() {
 
 const FIXTURE: &str = "AR_EDITOR_TEST_FIXTURE";
 
-// This test is also the child of the socket test. It starts no UI, device,
-// plug-in or recorder and only opens the inherited descriptors.
+// This test also runs as a child. It starts no UI, device or plug-in.
 #[test]
 fn fixture() {
     if env::var_os(FIXTURE).is_none() {
         return;
     }
+    #[cfg(target_os = "macos")]
     let (control, mut audio) = child::sockets().unwrap();
+    #[cfg(target_os = "windows")]
+    let control = {
+        assert!(env::var_os("CARGO_MANIFEST_DIR").is_none());
+        assert_eq!(env::var("GPUI_DISABLE_DIRECT_COMPOSITION").as_deref(), Ok("1"));
+        Socket::inherited().unwrap()
+    };
     let (take, theme) = Message::initial(&control).unwrap();
     assert_eq!(take.title(), "Próba");
     assert_eq!(theme, ThemePref::Dark);
     assert_eq!(io::stdin().read(&mut [0]).unwrap(), 0);
+    #[cfg(target_os = "macos")]
     audio.write_all(b"audio").unwrap();
     io::stdout().write_all(b"ignored").unwrap();
     io::stdout().flush().unwrap();
@@ -117,28 +125,42 @@ fn fixture() {
     assert!(matches!(events.recv_blocking(), Ok(Message::Stop(1))));
     recorder.save(None, SAVE_TIMEOUT).unwrap();
     assert!(matches!(events.recv_blocking(), Ok(Message::Update(None, ThemePref::Light))));
-    audio.write_all(b"done").unwrap();
-    drop(audio);
+    recorder.will_play();
+    #[cfg(target_os = "macos")]
+    {
+        audio.write_all(b"done").unwrap();
+        drop(audio);
+    }
     assert!(events.recv_blocking().is_err());
 }
 
 #[test]
-fn private_channels_route_control_audio_and_save_acknowledgements() {
-    let (control, peer) = UnixStream::pair().unwrap();
-    let (mut audio, audio_peer) = UnixStream::pair().unwrap();
+fn private_channels_route_control_and_save_acknowledgements() {
+    let (control, peer) = Socket::pair().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let mut process = Process(
-        Command::new(env::current_exe().unwrap())
-            .args(["--exact", "editor_process::tests::fixture"])
+    #[cfg(target_os = "macos")]
+    let (mut command, mut audio) = {
+        let (audio, audio_peer) = Socket::pair().unwrap();
+        audio.set_read_timeout(Some(SAVE_TIMEOUT)).unwrap();
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
             .env_clear()
-            .env(FIXTURE, "1")
             .env("TMPDIR", root.path())
-            .current_dir(root.path())
             .stdin(OwnedFd::from(peer))
-            .stdout(OwnedFd::from(audio_peer))
+            .stdout(OwnedFd::from(audio_peer));
+        (command, audio)
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = super::windows::editor_command(peer).unwrap();
+    let mut process = Process(
+        command
+            .args(["--exact", "editor_process::tests::fixture"])
+            .env(FIXTURE, "1")
+            .current_dir(root.path())
             .spawn()
             .unwrap(),
     );
+    drop(command);
     let (tx, rx) = mpsc::sync_channel(3);
     let link = Link::start(control, wire::FROM_EDITOR, move |m| tx.send(m).is_ok()).unwrap();
     link.send(Message::Open(Box::new(entry()), ThemePref::Dark))
@@ -158,10 +180,13 @@ fn private_channels_route_control_audio_and_save_acknowledgements() {
     assert_eq!(request(), (3, None));
     link.send(Message::Update(None, ThemePref::Light)).unwrap();
     link.send(Message::Saved(3, Ok(()))).unwrap();
-    audio.set_read_timeout(Some(SAVE_TIMEOUT)).unwrap();
-    let mut received = Vec::new();
-    audio.read_to_end(&mut received).unwrap();
-    assert!(received.ends_with(b"audiodone"));
+    assert!(matches!(rx.recv_timeout(SAVE_TIMEOUT), Ok(Message::Play(2))));
+    #[cfg(target_os = "macos")]
+    {
+        let mut received = Vec::new();
+        audio.read_to_end(&mut received).unwrap();
+        assert!(received.ends_with(b"audiodone"));
+    }
     drop(link);
     let deadline = Instant::now() + SAVE_TIMEOUT;
     while process.0.try_wait().unwrap().is_none() {
@@ -173,7 +198,7 @@ fn private_channels_route_control_audio_and_save_acknowledgements() {
 
 #[test]
 fn crashed_editor_closes_the_inbox_and_cannot_be_focused_again() {
-    let (control, peer) = UnixStream::pair().unwrap();
+    let (control, peer) = Socket::pair().unwrap();
     let (tx, rx) = mpsc::sync_channel(1);
     let link = Link::start(control, wire::FROM_EDITOR, move |m| tx.send(m).is_ok()).unwrap();
     drop(peer);

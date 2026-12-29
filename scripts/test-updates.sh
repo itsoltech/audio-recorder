@@ -95,3 +95,32 @@ if SPARKLE_PRIVATE_KEY="$(openssl rand -base64 32)" scripts/package-update.sh "$
 fi
 grep -q 'Missing archive signature' "$work/log"
 echo "Update checks passed"
+
+# Use the same disposable key and package layout as a two-platform release.
+mkdir "$work/windows"
+name="audio-recorder-$version-windows-x64"
+python3 - "$work/windows/$name" <<'PY'
+from pathlib import Path
+import sys
+import zipfile
+
+stem = sys.argv[1]
+exe = Path(stem + ".exe")
+exe.write_bytes(b"synthetic update")
+with zipfile.ZipFile(stem + ".zip", "w") as archive:
+    archive.write(exe, "Audio Recorder.exe")
+    for path in [Path("NOTICE"), Path("LICENSE-APACHE"), Path("LICENSE-MIT"),
+                 Path("crates/app/assets/icons/LICENSE-Lucide.txt"), *Path("crates/app/assets/fonts").glob("*.txt")]:
+        archive.write(path, "Licenses/" + path.name)
+PY
+SPARKLE_PRIVATE_KEY="$(cat "$work/private")" SPARKLE_PUBLIC_KEY="$(cat "$work/public")" \
+  scripts/package-windows-update.sh "$version" "$work/windows" "$out"
+[[ -s "$out/windows-x64.json" ]]
+printf 'altered' >> "$work/windows/$name.exe"
+if SPARKLE_PRIVATE_KEY="$(cat "$work/private")" SPARKLE_PUBLIC_KEY="$(cat "$work/public")" \
+  scripts/package-windows-update.sh "$version" "$work/windows" "$out" >"$work/log" 2>&1; then
+  echo "Mismatched Windows binary was accepted" >&2
+  exit 1
+fi
+grep -q 'Windows ZIP and update executable differ' "$work/log"
+echo "Windows update packaging checks passed"

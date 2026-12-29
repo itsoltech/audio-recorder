@@ -5,15 +5,15 @@ use crate::vst::{Events, LiveHost};
 use ar_library::edits::VstPlugin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::vst::embedded::Embedded;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native;
 
 enum Host {
     Remote(Arc<LiveHost>),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Local(Arc<Embedded>),
 }
 
@@ -21,7 +21,7 @@ impl Host {
     fn stopped(&self) -> bool {
         match self {
             Self::Remote(h) => h.is_stopped(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Local(h) => h.is_stopped(),
         }
     }
@@ -29,7 +29,7 @@ impl Host {
     fn audio(&self) -> Arc<dyn crate::audition::Plugin> {
         match self {
             Self::Remote(h) => h.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Local(h) => h.clone(),
         }
     }
@@ -37,7 +37,7 @@ impl Host {
     fn remote(&self) -> Option<&Arc<LiveHost>> {
         match self {
             Self::Remote(h) => Some(h),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Local(_) => None,
         }
     }
@@ -65,7 +65,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         match &self.host {
             Host::Remote(host) => host.terminate(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Host::Local(host) => host.terminate(),
         }
     }
@@ -81,7 +81,7 @@ pub(super) enum Phase {
 
 #[derive(Default)]
 pub(super) struct Plugins {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub native: native::Panel,
     slots: Vec<Option<Slot>>,
     pub phase: Option<Phase>,
@@ -173,7 +173,7 @@ impl TakeEditor {
         let flag = Arc::new(AtomicBool::new(false));
         self.rack.job = Some(flag.clone());
         self.busy = Some("Loading plug-ins…");
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if crate::editor_process::is_editor() {
             Self::load_native(missing, flag, show, resume, cx);
             return;

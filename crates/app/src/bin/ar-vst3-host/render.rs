@@ -1,10 +1,9 @@
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 
-use objc2::rc::autoreleasepool;
 use vst3_host::{AudioBuffers, Plugin, TransportPosition};
 
-use super::{BLOCK, RATE, Result, service};
+use super::setup::{BLOCK, RATE, Result, service, with_pool};
 
 const FRAME_BYTES: usize = 2 * size_of::<f32>();
 // Reject broken reports such as u32::MAX before draining hours of silence.
@@ -42,7 +41,7 @@ impl Audio {
         let mut output = BufWriter::new(self.output);
         let mut first = true;
         stream(&mut input, &mut output, self.frames, |block| {
-            autoreleasepool(|_| {
+            with_pool(|| {
                 effect.process_audio(block)?;
                 let flags = service(effect)?;
                 // Some effects announce their latency only on the first

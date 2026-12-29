@@ -1,17 +1,27 @@
-//! Each editor inherits private control and audio sockets. Only the recorder
-//! knows which entry a socket can change. The editor never opens its catalog.
+//! Each editor inherits a private control channel. Only the recorder knows
+//! which entry it can change. The editor never opens the recorder's catalog.
+//! macOS also relays audio. Windows excludes the whole process tree from
+//! loopback capture, so the editor can use its own CPAL output.
 mod child;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "windows")]
+mod windows;
 mod wire;
 
 use std::collections::HashMap;
+#[cfg(target_os = "macos")]
 use std::env;
 use std::io;
+#[cfg(target_os = "macos")]
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
+#[cfg(target_os = "macos")]
+use std::os::unix::net::UnixStream as Socket;
+#[cfg(target_os = "macos")]
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ar_library::Library;
@@ -19,14 +29,21 @@ use ar_library::edits::Timeline;
 use gpui_kit::*;
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
 use crate::player::relay;
 use crate::state::AppState;
 pub use child::{run, save};
+#[cfg(target_os = "windows")]
+use windows::Socket;
+#[cfg(target_os = "windows")]
+pub use windows::{command, is_editor};
 use wire::{Link, Message};
 
+#[cfg(target_os = "macos")]
 const HELPER: &str = "ar-take-editor";
 const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[cfg(target_os = "macos")]
 pub fn is_editor() -> bool {
     env::current_exe()
         .expect("cannot identify the running executable")
@@ -46,9 +63,18 @@ pub fn has_open_editor(cx: &App) -> bool {
 struct Editor {
     process: Process,
     link: Link,
+    #[cfg(target_os = "macos")]
     audio: relay::Output,
     playback: u64,
     _watch: Subscription,
+}
+
+impl Editor {
+    fn activate(&self) -> io::Result<()> {
+        #[cfg(target_os = "windows")]
+        windows::allow_activation(&self.process);
+        self.link.send(Message::Activate)
+    }
 }
 
 struct Process(Child);
@@ -70,7 +96,8 @@ impl Process {
     }
 }
 
-fn launch(helper: &Path, peer: UnixStream, audio_peer: UnixStream) -> io::Result<Process> {
+#[cfg(target_os = "macos")]
+fn launch(helper: &Path, peer: Socket, audio_peer: Socket) -> io::Result<Process> {
     let mut command = Command::new(helper);
     // As with the render helper, don't pass application credentials to plug-ins.
     command.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
@@ -87,7 +114,7 @@ fn launch(helper: &Path, peer: UnixStream, audio_peer: UnixStream) -> io::Result
         .map(Process)
 }
 
-/// Only an unbundled debug build without a helper can edit in-process.
+/// Only an unbundled macOS debug build without a helper can edit in-process.
 pub fn open(id: Uuid, cx: &mut App) -> bool {
     match try_open(id, cx) {
         Ok(handled) => handled,
@@ -100,7 +127,8 @@ pub fn open(id: Uuid, cx: &mut App) -> bool {
     }
 }
 
-fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
+#[cfg(target_os = "macos")]
+fn editor_helper() -> io::Result<Option<std::path::PathBuf>> {
     let helper = env::current_exe()?.with_file_name(HELPER);
     match helper.symlink_metadata() {
         Err(error)
@@ -110,12 +138,18 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
                     .parent()
                     .is_some_and(|dir| dir.ends_with("Contents/MacOS")) =>
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(error) => return Err(error),
         Ok(info) if !info.is_file() => return Err(io::Error::other("Invalid editor executable.")),
         Ok(_) => {}
     }
+    Ok(Some(helper))
+}
+
+fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
+    #[cfg(target_os = "macos")]
+    let Some(helper) = editor_helper()? else { return Ok(false) };
     if !cx.has_global::<Editors>() {
         cx.set_global(Editors::default());
         cx.on_app_quit(|cx| {
@@ -132,7 +166,7 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
     let editors = &mut cx.global_mut::<Editors>().0;
     if let Some(editor) = editors.get_mut(&id)
         && matches!(editor.process.0.try_wait(), Ok(None))
-        && editor.link.send(Message::Activate).is_ok()
+        && editor.activate().is_ok()
     {
         return Ok(true);
     }
@@ -145,7 +179,7 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
     let Some(entry) = app.library.get(id) else { return Ok(true) };
     let mut path = Some(entry.path.clone());
     let mut theme = app.settings.theme;
-    let (socket, peer) = UnixStream::pair()?;
+    let (socket, peer) = Socket::pair()?;
     let (tx, rx) = async_channel::bounded(1);
     let link = Link::start(socket, wire::FROM_EDITOR, move |message| {
         let request = match message {
@@ -159,9 +193,14 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
         };
         tx.send_blocking(request).is_ok()
     })?;
-    let (audio, audio_peer) = UnixStream::pair()?;
-    let audio = relay::Output::new(audio)?;
-    let process = launch(&helper, peer, audio_peer)?;
+    #[cfg(target_os = "macos")]
+    let (process, audio) = {
+        let (audio, audio_peer) = Socket::pair()?;
+        let audio = relay::Output::new(audio)?;
+        (launch(&helper, peer, audio_peer)?, audio)
+    };
+    #[cfg(target_os = "windows")]
+    let process = windows::launch(peer)?;
     link.send(Message::Open(Box::new(entry.clone()), theme))?;
     let watch = cx.observe(&state, move |state, cx| {
         let app = state.read(cx);
@@ -170,6 +209,7 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
             path = current.cloned();
             theme = app.settings.theme;
             if let Some(editor) = cx.global::<Editors>().0.get(&id) {
+                #[cfg(target_os = "macos")]
                 if path.is_none() {
                     editor.audio.stop();
                 }
@@ -183,6 +223,7 @@ fn try_open(id: Uuid, cx: &mut App) -> io::Result<bool> {
         Editor {
             process,
             link,
+            #[cfg(target_os = "macos")]
             audio,
             playback: 0,
             _watch: watch,
@@ -233,6 +274,7 @@ fn dispatch(id: Uuid, connection: Uuid, request: Request, cx: &mut App) {
             if AppState::global(cx).read(cx).library.get(id).is_some() {
                 stop_player(cx);
                 stop_others(Some(id), cx);
+                #[cfg(target_os = "macos")]
                 if let Some(editor) = cx.global::<Editors>().0.get(&id)
                     && editor.link.id == connection
                 {
@@ -284,6 +326,7 @@ fn stop_others(except: Option<Uuid>, cx: &mut App) {
     }
     for (&id, editor) in &mut cx.global_mut::<Editors>().0 {
         if Some(id) != except {
+            #[cfg(target_os = "macos")]
             editor.audio.stop();
             // Dragging a seek handle may start many previews before a busy
             // editor services its inbox. One stop per grant is sufficient.
