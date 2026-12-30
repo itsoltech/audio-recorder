@@ -103,7 +103,8 @@ Releases through 0.6.1 use
 The 0.6.1 downloads copied here are byte-for-byte identical, so their
 embedded update URLs and signed appcast still point to the original repository.
 
-After publishing the **first** stable release built with the new URLs, run
+Version **0.6.2** switches both platforms to the new repository.
+For this version only, after publishing to itsoltech, run
 the [legacy workflow](https://github.com/nixuuu/audio-recorder-releases/actions/workflows/bridge.yml)
 with that tag and `publish` off. After verification, repeat with `publish` on.
 This publishes the same signed files once in the old repository. Windows
