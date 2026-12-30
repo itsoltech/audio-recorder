@@ -26,9 +26,11 @@ static NSString *loginItem(bool update, bool *enabled) API_AVAILABLE(macos(13.0)
 
     SMAppService *service = SMAppService.mainAppService;
     SMAppServiceStatus status = service.status;
+    // macOS 27 can return NotFound for a signed main app before its first
+    // registration. Leave the switch usable without registering on read.
     if (!service || (status != SMAppServiceStatusEnabled && status != SMAppServiceStatusNotRegistered &&
-                     status != SMAppServiceStatusRequiresApproval)) {
-        return @"macOS couldn't find the Audio Recorder login item.";
+                     status != SMAppServiceStatusNotFound && status != SMAppServiceStatusRequiresApproval)) {
+        return @"macOS couldn't read the Open at Login setting.";
     }
     if (!update) {
         *enabled = status == SMAppServiceStatusEnabled;
@@ -36,7 +38,7 @@ static NSString *loginItem(bool update, bool *enabled) API_AVAILABLE(macos(13.0)
     }
 
     SMAppServiceStatus target = *enabled ? SMAppServiceStatusEnabled : SMAppServiceStatusNotRegistered;
-    if (status == target) return nil;
+    if (status == target || (!*enabled && status == SMAppServiceStatusNotFound)) return nil;
 
     // A pending item is registered already. Only the user can approve it,
     // but we can still unregister it when they switch the setting off.
@@ -44,7 +46,7 @@ static NSString *loginItem(bool update, bool *enabled) API_AVAILABLE(macos(13.0)
     if (!*enabled || status != SMAppServiceStatusRequiresApproval) {
         BOOL changed = *enabled ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
         status = service.status;
-        if (changed && status == target) return nil;
+        if (status == target || (changed && !*enabled && status == SMAppServiceStatusNotFound)) return nil;
     }
     NSInteger code = 0;
     if (@available(macOS 15.0, *)) {
@@ -55,6 +57,9 @@ static NSString *loginItem(bool update, bool *enabled) API_AVAILABLE(macos(13.0)
         return @"Turn on Audio Recorder under Open at Login in System Settings.";
     }
     if (code == kSMErrorInvalidSignature) return signedAppRequired;
+    if (*enabled && (status == SMAppServiceStatusNotFound || status == SMAppServiceStatusNotRegistered)) {
+        return @"macOS couldn't enable Open at Login. Add Audio Recorder in System Settings → General → Login Items.";
+    }
     return error.localizedDescription ?: @"macOS didn't confirm the change to Open at Login.";
 }
 
