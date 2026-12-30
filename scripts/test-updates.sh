@@ -9,22 +9,132 @@ export RELEASE_REPO=example/recorder-test
 export MACOS_SIGNING_IDENTITY=-
 sparkle="$(scripts/fetch-sparkle.sh)"
 
-# Exercise the same relaunch delegate Sparkle calls after the download.
+# Drive the actual delegate against a fake Sparkle controller. This test
+# has no run loop, so queued alert blocks and real timers never fire.
 clang -fobjc-arc -Icrates/app/src -F"$sparkle" -framework Sparkle -framework AppKit \
   -Wl,-rpath,"$sparkle" -x objective-c -o "$work/check" - <<'OBJC'
-#import "updates.m"
+#import <Sparkle/Sparkle.h>
 #include <assert.h>
+#include <string.h>
+
+static int probes, checks, errors, available, current, manualAvailable, manualCurrent;
+static BOOL startFails;
+
+@interface MockController : NSObject
+@property BOOL sessionInProgress;
+@end
+@implementation MockController
+- (instancetype)initWithStartingUpdater:(BOOL)start updaterDelegate:(id)delegate userDriverDelegate:(id)driver {
+    assert(!start && delegate && !driver);
+    return [super init];
+}
+- (SPUUpdater *)updater { return (id)self; }
+- (BOOL)startUpdater:(NSError **)error { return !startFails; }
+- (BOOL)canCheckForUpdates { return YES; } // Sparkle allows refocusing an open dialog.
+- (void)checkForUpdateInformation {
+    assert(!self.sessionInProgress);
+    self.sessionInProgress = YES;
+    probes++;
+}
+- (void)checkForUpdates:(id)sender {
+    if (!self.sessionInProgress) checks++;
+    self.sessionInProgress = YES;
+}
+@end
+
+@interface MockItem : NSObject
+@end
+@implementation MockItem
+- (NSString *)versionString { return @"2.1.0"; }
+@end
+
+#define SPUStandardUpdaterController MockController
+#import "updates.m"
+
+static void onProbe(const char *version, const char *error) {
+    if (error) { assert(*error && !version); errors++; }
+    else if (version) { assert(!strcmp(version, "2.1.0")); available++; }
+    else current++;
+}
+
+static void onManual(const char *version) {
+    if (version) { assert(!strcmp(version, "2.1.0")); manualAvailable++; }
+    else manualCurrent++;
+}
+
+static void finish(ARUpdateDelegate *delegate, SPUUpdateCheck check, NSError *error) {
+    controller.sessionInProgress = NO;
+    if (error) [delegate updater:controller.updater didAbortWithError:error];
+    [delegate updater:controller.updater didFinishUpdateCycleForUpdateCheck:check error:error];
+}
+
 int main(void) {
     @autoreleasepool {
         ARUpdateDelegate *delegate = [ARUpdateDelegate new];
-        SPUStandardUpdaterController *controller = [[SPUStandardUpdaterController alloc]
-            initWithStartingUpdater:NO updaterDelegate:delegate userDriverDelegate:nil];
+        NSError *none = [NSError errorWithDomain:SUSparkleErrorDomain code:SUNoUpdateError userInfo:nil];
+        NSError *failed = [NSError errorWithDomain:@"test" code:SUNoUpdateError userInfo:nil];
+        SUAppcastItem *item = (id)[MockItem new];
+        ARCheckForUpdates(true, onManual);
+        assert(!controller && !checks);
+        startFails = YES;
+        ARProbeForUpdates(onProbe);
+        assert(errors == 1 && !probes);
+        startFails = NO;
+        ARProbeForUpdates(onProbe);
         SPUUpdater *updater = controller.updater;
+        NSError *denied = nil;
+        assert(![delegate updater:updater mayPerformUpdateCheck:SPUUpdateCheckUpdatesInBackground error:&denied]);
+        assert(denied);
+        assert([delegate updater:updater mayPerformUpdateCheck:SPUUpdateCheckUpdateInformation error:NULL]);
+        assert([delegate updater:updater mayPerformUpdateCheck:SPUUpdateCheckUpdates error:NULL]);
+        NSUInteger first = activeProbe;
+        ARProbeForUpdates(onProbe);
+        assert(probes == 1 && errors == 2);
+        [delegate updater:updater didFindValidUpdate:item];
+        finish(delegate, SPUUpdateCheckUpdateInformation, nil);
+        assert(available == 1 && !manualAvailable);
+        ARProbeForUpdates(onProbe);
+        probeTimeout(first);
+        [delegate updaterDidNotFindUpdate:updater];
+        finish(delegate, SPUUpdateCheckUpdateInformation, none);
+        assert(current == 1 && errors == 2 && !manualCurrent);
+        ARProbeForUpdates(onProbe);
+        finish(delegate, SPUUpdateCheckUpdateInformation, failed);
+        ARProbeForUpdates(onProbe);
+        finish(delegate, SPUUpdateCheckUpdateInformation, nil);
+        assert(errors == 4 && current == 1);
+        ARProbeForUpdates(onProbe);
+        probeTimeout(activeProbe);
+        ARCheckForUpdates(false, onManual);
+        [delegate updater:updater didFindValidUpdate:item];
+        finish(delegate, SPUUpdateCheckUpdateInformation, nil);
+        assert(errors == 5 && available == 1 && !checks && !manualAvailable);
+
+        ARCheckForUpdates(false, onManual);
+        ARProbeForUpdates(onProbe);
+        assert(errors == 6 && probes == 5);
+        [delegate updater:updater didFindValidUpdate:item];
+        ARCheckForUpdates(false, onManual);
+        finish(delegate, SPUUpdateCheckUpdates, nil);
+        ARCheckForUpdates(false, onManual);
+        [delegate updaterDidNotFindUpdate:updater];
+        finish(delegate, SPUUpdateCheckUpdates, none);
+        ARCheckForUpdates(false, onManual);
+        finish(delegate, SPUUpdateCheckUpdates, failed);
+        assert(checks == 3 && manualAvailable == 1 && manualCurrent == 1);
+
         assert(ARBeginSession() && ARBeginSession());
         AREndSession();
+        ARCheckForUpdates(false, onManual);
+        assert(checks == 3);
+        ARProbeForUpdates(onProbe);
+        finish(delegate, SPUUpdateCheckUpdateInformation, none);
+        assert(probes == 6 && current == 2 && errors == 6);
         assert(![delegate updaterShouldRelaunchApplication:updater]);
         AREndSession();
         assert([delegate updaterShouldRelaunchApplication:updater]);
+        ARProbeForUpdates(onProbe);
+        assert(probes == 6 && errors == 7);
         assert(!ARBeginSession());
         [delegate updater:updater didAbortWithError:[NSError errorWithDomain:@"test" code:1 userInfo:nil]];
         assert(ARBeginSession());

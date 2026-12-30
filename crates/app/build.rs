@@ -20,6 +20,12 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("vst_dock");
+        println!("cargo::rerun-if-changed=src/background/mac_login.m");
+        cc::Build::new()
+            .file("src/background/mac_login.m")
+            .flag("-fobjc-arc")
+            .compile("mac_login");
+        println!("cargo::rustc-link-lib=framework=ServiceManagement");
         println!("cargo::rerun-if-changed=src/status_menu.m");
         cc::Build::new()
             .file("src/status_menu.m")

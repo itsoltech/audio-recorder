@@ -120,7 +120,9 @@ static NSImage *symbol(NSString *name) {
         }
     }
     [menu addItem:[NSMenuItem separatorItem]];
-    [self add:@"Open Audio Recorder" icon:@"rectangle.on.rectangle" to:menu action:@"open" key:nil];
+    NSString *version = model[@"update"];
+    NSString *openTitle = version.length ? [NSString stringWithFormat:@"Open Audio Recorder — Update %@ available",version] : @"Open Audio Recorder";
+    [self add:openTitle icon:@"rectangle.on.rectangle" to:menu action:@"open" key:nil];
     [self add:@"Recordings Library" icon:@"music.note.list" to:menu action:@"library" key:nil];
     [self add:@"Open Recordings Folder" icon:@"folder" to:menu action:@"folder" key:nil];
     NSMenuItem *shortcut = [self add:@"Open Menu with ⌃⌥⌘R" icon:nil to:menu action:@"shortcut" key:nil];
@@ -190,6 +192,10 @@ void ARStatusUpdate(const unsigned char *json, size_t length) {
     if (!model || [controller.model isEqual:model]) return;
     controller.model = model;
     [controller refresh];
+}
+
+bool ARStatusAvailable(void) {
+    return controller.item.button != nil && controller.item.visible;
 }
 
 void ARStatusRemove(void) {

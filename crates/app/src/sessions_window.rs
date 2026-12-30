@@ -271,7 +271,13 @@ impl SessionsWindow {
             ("Light", ThemePref::Light),
             ("Dark", ThemePref::Dark),
         ];
-        window.open_dialog(cx, move |dialog, _, cx| {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let login = std::rc::Rc::new(std::cell::RefCell::new(crate::background::login_status(cx)));
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let was_active = std::cell::Cell::new(window.is_window_active());
+        window.open_dialog(cx, move |dialog, window, cx| {
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let _ = window;
             let settings = AppState::global(cx).read(cx).settings.clone();
             let folder = h_flex()
                 .gap_2()
@@ -347,23 +353,56 @@ impl SessionsWindow {
                             }),
                     ),
                 );
-            #[cfg(target_os = "windows")]
-            let form = form.child(
-                Field::new().child(
-                    h_flex()
-                        .justify_between()
-                        .child(Hint::new(concat!("Audio Recorder ", env!("CARGO_PKG_VERSION"))))
-                        .child(
-                            Button::new("check-updates")
-                                .small()
-                                .label("Check for Updates…")
-                                .on_click(|_, window, cx| {
-                                    window.close_dialog(cx);
-                                    window.defer(cx, crate::windows_update::check);
-                                }),
-                        ),
-                ),
-            );
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let form = {
+                use crate::background;
+                use gpui_kit::component::Disableable as _;
+                // A user can change the login item in system settings while
+                // this dialog stays open. Avoid OS calls on every repaint.
+                let login = login.clone();
+                let active = window.is_window_active();
+                if !was_active.replace(active) && active {
+                    *login.borrow_mut() = background::login_status(cx);
+                }
+                let status = login.borrow().clone();
+                #[cfg(target_os = "macos")]
+                let labels = ("Open at login", "Hide from the Dock when the last window closes");
+                #[cfg(target_os = "windows")]
+                let labels = ("Open at sign-in", "Keep running in the system tray when Sessions closes");
+                let switches = v_flex()
+                    .gap_2()
+                    .child(
+                        Switch::new("open-at-login")
+                            .label(labels.0)
+                            .checked(matches!(status, Ok(true)))
+                            .disabled(status.is_err())
+                            .on_change(move |checked, window, cx| {
+                                if let Err(error) = background::set_login(*checked) {
+                                    window.push_notification((NotificationType::Warning, error), cx);
+                                }
+                                *login.borrow_mut() = background::login_status(cx);
+                                window.refresh();
+                            }),
+                    )
+                    .when_some(status.err(), |d, error| d.child(Hint::new(error)))
+                    .child(
+                        Switch::new("run-in-background")
+                            .label(labels.1)
+                            .checked(settings.run_in_background)
+                            .on_change(|checked, window, cx| {
+                                if let Err(error) = background::set_enabled(*checked, cx) {
+                                    window.push_notification((NotificationType::Warning, error), cx);
+                                }
+                                window.refresh();
+                            }),
+                    )
+                    .when(settings.run_in_background && !background::reachable(cx), |d| {
+                        d.child(Hint::new("Background mode is unavailable. Keep Sessions open."))
+                    });
+                form.child(Field::new().label("Startup and background").child(switches))
+            };
+            #[cfg(any(sparkle, target_os = "windows"))]
+            let form = form.child(crate::update_check::view::settings(settings.update_checks.interval, cx));
             dialog.title("Settings").w(px(520.)).child(form)
         });
     }
@@ -785,6 +824,10 @@ impl Render for SessionsWindow {
         #[cfg(not(target_os = "windows"))]
         let quick = None;
         let bar = Self::render_bar(&cards, quick, window, cx).into_any_element();
+        #[cfg(any(sparkle, target_os = "windows"))]
+        let notice = crate::update_check::view::notice(cx).map(IntoElement::into_any_element);
+        #[cfg(not(any(sparkle, target_os = "windows")))]
+        let notice: Option<AnyElement> = None;
         let body = if cards.is_empty() {
             Self::render_empty(cx).into_any_element()
         } else {
@@ -809,6 +852,7 @@ impl Render for SessionsWindow {
             .text_color(theme.foreground)
             .child(bar)
             .child(body)
+            .children(notice)
             .when(!errors.is_empty(), |d| {
                 d.child(
                     v_flex()

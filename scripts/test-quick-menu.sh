@@ -61,7 +61,9 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         events = [NSMutableArray array];
+        assert(!ARStatusAvailable());
         ARStatusInstall(captureAction);
+        assert(ARStatusAvailable());
         sendSnapshot(@[], @"app.id", @"s2");
         NSMenu *menu = rebuildMenu();
         NSString *idleTitle = [controller.item.button.title copy];
@@ -75,6 +77,14 @@ int main(void) {
         expectAction(findItem(menu, @"Open Menu with"), @"shortcut", @"");
         expectAction(findItem(menu, @"Quit Audio Recorder"), @"quit", @"");
 
+        assert(!findItem(menu, @"Update 0.6.0 available"));
+        NSMutableDictionary *notice = [controller.model mutableCopy];
+        notice[@"update"] = @"0.6.0";
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:notice options:0 error:NULL];
+        ARStatusUpdate(bytes.bytes, bytes.length);
+        menu = rebuildMenu();
+        expectAction(findItem(menu, @"Update 0.6.0 available"), @"open", @"");
+
         // A refresh while the menu is open must preserve the displayed items' keys.
         NSMenuItem *player = findItem(findItem(menu, @"Application").submenu, @"Player");
         NSMenuItem *music = findItem(menu, @"Music");
@@ -82,6 +92,7 @@ int main(void) {
         expectAction(player, @"app", @"app.id");
         expectAction(music, @"start", @"s2");
         menu = rebuildMenu();
+        assert(!findItem(menu, @"Update 0.6.0 available"));
         expectAction(findItem(findItem(menu, @"Application").submenu, @"Player"), @"app", @"other.id");
         expectAction(findItem(menu, @"Music"), @"start", @"s3");
 
@@ -129,7 +140,7 @@ int main(void) {
         assert([controller.item.button.title isEqualToString:idleTitle]);
         assert(!findItem(menu, @"Pause") && !findItem(menu, @"Resume") && !findItem(menu, @"Stop"));
         ARStatusRemove();
-        assert(!controller);
+        assert(!controller && !ARStatusAvailable());
     }
 }
 OBJC

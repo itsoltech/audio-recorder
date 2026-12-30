@@ -12,6 +12,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub mod edits;
+mod updates;
+pub use updates::{UpdateChecks, UpdateInterval};
 
 pub const APP_NAME: &str = "Audio Recorder";
 /// Keep existing data, instance locks and recordings accessible across renames.
@@ -121,6 +123,10 @@ fn yes() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each switch is an independent user preference"
+)]
 pub struct Settings {
     pub recordings_folder: PathBuf,
     pub default_format: RecordFormat,
@@ -140,6 +146,12 @@ pub struct Settings {
     pub quick_sessions: BTreeSet<SessionId>,
     #[serde(default)]
     pub quick_shortcut: bool,
+    /// Closing the last window leaves only a menu bar or tray icon.
+    /// Login registration itself belongs to the OS, not the settings file.
+    #[serde(default)]
+    pub run_in_background: bool,
+    #[serde(default, deserialize_with = "updates::read")]
+    pub update_checks: UpdateChecks,
 }
 
 impl Settings {
@@ -161,6 +173,8 @@ impl Settings {
                 favorites: BTreeSet::new(),
                 quick_sessions: BTreeSet::new(),
                 quick_shortcut: false,
+                run_in_background: false,
+                update_checks: UpdateChecks::default(),
             })
     }
 

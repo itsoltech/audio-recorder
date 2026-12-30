@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn ARStatusUpdate(bytes: *const u8, len: usize);
     fn ARStatusShow();
     fn ARStatusRemove();
+    fn ARStatusAvailable() -> bool;
 }
 
 thread_local! {
@@ -39,7 +40,7 @@ extern "C" fn enqueue(action: *const c_char, key: *const c_char) {
     }
 }
 
-fn snapshot(s: &AppState) -> Value {
+fn snapshot(s: &AppState, update: Option<&str>) -> Value {
     let mut active = Vec::new();
     let mut favorites = Vec::new();
     for session in &s.sessions {
@@ -78,13 +79,17 @@ fn snapshot(s: &AppState) -> Value {
     json!({
         "active": active, "favorites": favorites, "apps": apps,
         "shortcut": s.settings.quick_shortcut, "format": s.settings.default_format.label(),
-        "saving": s.saving_count()
+        "saving": s.saving_count(), "update": update.unwrap_or_default()
     })
 }
 
 fn refresh(cx: &App) {
     let state = AppState::global(cx);
-    let bytes = snapshot(state.read(cx)).to_string();
+    #[cfg(sparkle)]
+    let update = crate::update_check::banner(cx);
+    #[cfg(not(sparkle))]
+    let update = None;
+    let bytes = snapshot(state.read(cx), update).to_string();
     // SAFETY: GPUI runs on the main thread. AppKit copies the data immediately.
     unsafe { ARStatusUpdate(bytes.as_ptr(), bytes.len()) }
 }
@@ -198,6 +203,11 @@ pub fn install(cx: &mut App) {
 pub fn show(_: &mut App) {
     // SAFETY: GPUI dispatches the menu action on the main thread.
     unsafe { ARStatusShow() }
+}
+
+pub fn available(_: &App) -> bool {
+    // SAFETY: GPUI confines this status item query to the AppKit thread.
+    unsafe { ARStatusAvailable() }
 }
 
 pub fn remove(cx: &mut App) {

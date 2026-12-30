@@ -31,6 +31,25 @@ takes with a waveform and playback. When an application in a session
 starts using the microphone, for example for a call, the app suggests
 starting the recording, and stopping it when the call ends.
 
+## Startup and background
+
+Open **Sessions → Settings → Startup and background**. Both switches are
+off by default. Turn on the first to start Audio Recorder when you sign in.
+Turn on both to start with just the menu bar or system tray icon. Signing
+in never starts a recording.
+
+- **macOS** — Enable **Hide from the Dock when the last window closes**.
+  Active sessions continue. Choose **Open Audio Recorder** from the waveform
+  menu to bring back Sessions and the Dock icon. Open at login requires the
+  signed app bundle. macOS may ask you to approve it in System Settings.
+- **Windows** — Enable **Keep running in the system tray when Sessions closes**.
+  Click the tray icon to reopen Sessions or right-click for Recordings and
+  Quit. If you move the portable EXE, enable **Open at sign-in** again from
+  its new location.
+
+Use **Quit** in the menu to exit completely. Audio Recorder asks before
+stopping running sessions or closing recording editors.
+
 ## Quick Record on macOS
 
 Click the waveform in the menu bar or choose **Audio Recorder → Quick Record…**.
@@ -184,14 +203,24 @@ Download the latest published macOS ZIP from
 [GitHub Releases](https://github.com/nixuuu/audio-recorder-releases/releases/latest),
 unzip it and move `Audio Recorder.app` to Applications.
 
-Choose **Audio Recorder → Check for Updates…** to check for a new version
-and install it with Sparkle. Stop all sessions first and wait for the last
-take to finish saving. If you start recording during a download, the app
-will postpone the restart.
+On macOS and Windows, open **Sessions → Settings → Automatically check for
+updates**. Choose **Never** (the default), **Hours** (use − and + to set
+1–23 hours), **Daily**, **Weekly** or **Monthly**. The first check runs
+when you enable it. If a check falls due while the app is closed, recording
+or saving, it runs when the app is open and idle again.
 
-The app contacts GitHub for updates only when you request a check.
-Recordings and session data stay on your Mac. Local builds omit the update
-menu unless configured with a public key and release repository.
+Automatic checks only fetch signed release information from GitHub.
+When an update is available, Sessions shows its version and an **Update…**
+button. **Later** hides the notice for that version until you restart
+the app. You can still update from Settings. Nothing installs automatically.
+
+For a manual check, choose **Check for Updates…** in Settings or in the
+**Audio Recorder** menu on macOS. Stop all sessions, wait for the last take
+to finish saving and close recording editors before installing. If recording
+starts during a download, the app postpones the restart.
+
+Recordings and session data stay on your computer. Local macOS builds omit
+the update controls unless configured with a Sparkle public key and release repository.
 See [Publishing releases](docs/releases.md) for setup and local tests.
 
 ## Windows 11 x64

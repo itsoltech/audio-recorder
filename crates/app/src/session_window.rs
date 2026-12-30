@@ -655,6 +655,8 @@ impl Render for SessionWindow {
 }
 
 pub fn open_session_window(session: SessionId, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    crate::background::foreground(cx);
     let state = AppState::global(cx);
     if let Some(handle) = state.read(cx).windows.get(&session).copied()
         && handle

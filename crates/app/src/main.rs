@@ -3,6 +3,8 @@
 mod app_picker;
 mod assets;
 mod audition;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod background;
 mod call_prompt;
 mod components;
 mod edit_audio;
@@ -34,6 +36,8 @@ mod take_editor;
 mod theme;
 mod transfer;
 mod ui;
+#[cfg(any(sparkle, target_os = "windows"))]
+mod update_check;
 #[cfg(sparkle)]
 mod updates;
 mod vst;
@@ -100,6 +104,8 @@ pub fn new_session(cx: &mut App) {
 }
 
 fn open_sessions_window(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    background::foreground(cx);
     if let Some(Some(handle)) = cx.try_global::<SessionsWindowHandle>().map(|h| h.0)
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -121,8 +127,8 @@ fn open_sessions_window(cx: &mut App) {
     };
     let result = open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
-            if cfg!(target_os = "macos") {
-                // On macOS the app keeps running in the Dock.
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if background::close_to_background(cx) {
                 cx.set_global(SessionsWindowHandle(None));
                 return true;
             }
@@ -176,13 +182,16 @@ fn confirm_quit(cx: &mut App) {
         quit_now(cx);
         return;
     }
-    cx.activate(true);
-    if cx.active_window().is_none() {
+    // A transient call prompt has no dialog root. A tray quit must
+    // restore a real window before asking to end a running recording.
+    let active = cx
+        .active_window()
+        .filter(|w| w.downcast::<base::Root>().is_some());
+    if active.is_none() {
         open_sessions_window(cx);
     }
-    let handle = cx
-        .active_window()
-        .or_else(|| cx.try_global::<SessionsWindowHandle>().and_then(|h| h.0));
+    cx.activate(true);
+    let handle = active.or_else(|| cx.try_global::<SessionsWindowHandle>().and_then(|h| h.0));
     if let Some(w) = handle {
         let _ = w.update(cx, |_, window, cx| request_quit(window, cx));
     }
@@ -215,6 +224,15 @@ fn main() -> ExitCode {
     init_logging(&paths);
     tracing::info!("starting, data in {}", paths.data.display());
 
+    let selftest_secs = std::env::var("AR_SELFTEST")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok());
+    let instance_lock = if selftest_secs.is_some() { None } else { ar_library::acquire_instance_lock(&paths) };
+    let primary = instance_lock.is_some();
+    #[cfg(target_os = "windows")]
+    if !primary && selftest_secs.is_none() && background::forward_launch() {
+        return ExitCode::SUCCESS;
+    }
     let app = application().with_assets(assets::Assets);
     app.on_reopen(|cx| {
         // Absent in self-test mode.
@@ -222,12 +240,9 @@ fn main() -> ExitCode {
             open_sessions_window(cx);
         }
     });
-    let selftest_secs = std::env::var("AR_SELFTEST")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok());
-    let instance_lock = if selftest_secs.is_some() { None } else { ar_library::acquire_instance_lock(&paths) };
-    let primary = instance_lock.is_some();
     app.run(move |cx| {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let at_login = background::launched_at_login();
         init(cx);
         theme::install(cx);
         if let Some(secs) = selftest_secs {
@@ -240,6 +255,10 @@ fn main() -> ExitCode {
         state.update(cx, |_, cx| AppState::start_catalog_refresh(cx));
         let theme = state.read(cx).settings.theme;
         apply_theme(theme, cx);
+        #[cfg(any(sparkle, target_os = "windows"))]
+        if primary {
+            update_check::init(cx);
+        }
 
         let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         cx.bind_keys([
@@ -290,6 +309,8 @@ fn main() -> ExitCode {
             disabled: false,
         }]);
         cx.on_app_quit(|cx| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            background::shutdown(cx);
             #[cfg(target_os = "macos")]
             status_menu::remove(cx);
             AppState::global(cx).update(cx, |s, cx| {
@@ -299,6 +320,10 @@ fn main() -> ExitCode {
             async {}
         })
         .detach();
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if background::install(primary, at_login, cx) {
+            return;
+        }
         open_sessions_window(cx);
         #[cfg(target_os = "windows")]
         if primary
@@ -306,7 +331,6 @@ fn main() -> ExitCode {
                 .try_global::<SessionsWindowHandle>()
                 .is_some_and(|h| h.0.is_some())
         {
-            windows_update::init(cx);
             windows_update::install::ready();
         }
         cx.activate(true);

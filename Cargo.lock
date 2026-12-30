@@ -217,7 +217,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "ar-analyze"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "hound",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "ar-capture"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-engine",
  "ar-graph",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "ar-dsp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-analyze",
  "ar-graph",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "ar-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-dsp",
  "ar-graph",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "ar-graph"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "proptest",
  "serde",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "ar-library"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-graph",
  "ar-recorder",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "ar-recorder"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-engine",
  "ar-graph",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "ar-smoke"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-analyze",
  "ar-dsp",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "ar-test-tone"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "arbitrary"
@@ -642,7 +642,7 @@ checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
 
 [[package]]
 name = "audio-recorder"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ar-capture",
  "ar-dsp",

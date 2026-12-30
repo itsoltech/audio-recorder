@@ -33,6 +33,8 @@ pub fn open(cx: &mut App) {
 }
 
 pub fn show(take: Option<Uuid>, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    crate::background::foreground(cx);
     cx.activate(true);
     if let Some((handle, view)) = cx.try_global::<Handle>().map(|h| (h.0, h.1.clone()))
         && handle
