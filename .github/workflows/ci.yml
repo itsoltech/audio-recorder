@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   destination:
-    name: Verify the public download repository (read only)
-    if: github.event_name != 'pull_request'
+    name: Verify update settings (read only)
+    if: github.event_name != 'pull_request' && github.repository == 'itsoltech/audio-recorder'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,13 +21,11 @@ jobs:
       - name: Check public visibility, README and update settings
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_REPO: ${{ vars.RELEASE_REPO }}
+          RELEASE_REPO: ${{ github.repository }}
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]
-          [[ "$RELEASE_REPO" != "$GITHUB_REPOSITORY" ]]
-          [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+          [[ "$SPARKLE_PUBLIC_KEY" == 'qnFEEtqFoGavFw+evenfC7Udpmpi1WCXwH6mFI3/z5o=' ]]
           [[ "$(gh api "repos/$RELEASE_REPO" --jq .visibility)" == public ]]
           gh api --silent "repos/$RELEASE_REPO/readme"
 
@@ -85,10 +83,10 @@ jobs:
         run: scripts/prepare-icon.sh "$RUNNER_TEMP/icon"
       # rust-toolchain.toml selects the toolchain, rustfmt and clippy; rustup
       # on the runner installs them on the first cargo call.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Format
         run: cargo fmt --all --check
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-deny
       # deny.toml lists the licenses dependencies may use.
@@ -99,6 +97,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Test release checks offline
+        run: python3 -B scripts/test-check-release.py
       - name: Test Quick Record menu actions
         run: scripts/test-quick-menu.sh
       - name: Test Open at Login with a simulated macOS service

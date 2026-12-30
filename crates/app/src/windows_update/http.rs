@@ -27,7 +27,7 @@ fn error() -> String {
 }
 
 pub(super) fn get(asset: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
-    let path: Vec<u16> = format!("/nixuuu/audio-recorder-releases/releases/{asset}\0")
+    let path: Vec<u16> = format!("/itsoltech/audio-recorder/releases/{asset}\0")
         .encode_utf16()
         .collect();
     let start = Instant::now();

@@ -5,9 +5,12 @@ everything the system plays and from input devices, sends it through a
 graph of processing modules and records it to files. It is written in
 Rust with [GPUI](https://www.gpui.rs) and [gpui-kit](https://crates.io/crates/gpui-kit).
 
-[Download Audio Recorder](https://github.com/nixuuu/audio-recorder-releases/releases/latest)
+[Download Audio Recorder](https://github.com/itsoltech/audio-recorder/releases/latest)
 for macOS 15 or later on Apple silicon or [Windows 11 x64](#windows-11-x64).
+See the [illustrated guide](docs/guide.md) for your first recording, editing and updates.
 Linux application and system capture are planned.
+
+![Audio Recorder session with separate microphone and FaceTime tracks and a shared mix](docs/assets/studio-interview.png)
 
 ## What it does
 
@@ -200,7 +203,7 @@ your default folder. Check device selections when moving to another Mac.
 ## Installation and updates
 
 Download the latest published macOS ZIP from
-[GitHub Releases](https://github.com/nixuuu/audio-recorder-releases/releases/latest),
+[GitHub Releases](https://github.com/itsoltech/audio-recorder/releases/latest),
 unzip it and move `Audio Recorder.app` to Applications.
 
 On macOS and Windows, open **Sessions → Settings → Automatically check for
@@ -226,7 +229,7 @@ See [Publishing releases](docs/releases.md) for setup and local tests.
 ## Windows 11 x64
 
 Download the ZIP ending in `-windows-x64.zip` from the
-[latest release](https://github.com/nixuuu/audio-recorder-releases/releases/latest).
+[latest release](https://github.com/itsoltech/audio-recorder/releases/latest).
 Extract the whole ZIP to a writable local folder and run **Audio Recorder.exe**
 as a standard user. The EXE has no Authenticode signature. Windows may
 show an unknown publisher warning.

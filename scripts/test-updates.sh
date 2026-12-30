@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export RELEASE_REPO=example/recorder-test
+export RELEASE_REPO=itsoltech/audio-recorder
 export MACOS_SIGNING_IDENTITY=-
 sparkle="$(scripts/fetch-sparkle.sh)"
 
@@ -162,6 +162,7 @@ done
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == dev.audio-recorder.app ]]
 [[ "$(plutil -extract SUEnableAutomaticChecks raw "$plist")" == false ]]
 [[ "$(plutil -extract SURequireSignedFeed raw "$plist")" == true ]]
+[[ "$(plutil -extract SUFeedURL raw "$plist")" == "https://github.com/$RELEASE_REPO/releases/latest/download/appcast.xml" ]]
 [[ -s "$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$plist")" ]]
 [[ "$(plutil -extract CFBundleIconName raw "$plist")" == AppIcon ]]
 [[ -s "$app/Contents/Resources/Assets.car" ]]
@@ -194,7 +195,8 @@ url="$(xmllint --xpath 'string(//enclosure/@url)' "$out/appcast.xml")"
 [[ "$url" == "https://github.com/$RELEASE_REPO/releases/download/v$version/$zip" ]]
 ditto -x -k "$out/$zip" "$work/unpacked"
 codesign --verify --deep --strict "$work/unpacked/Audio Recorder.app"
-sed -i '' 's|github.com/example/|github.com/invalid/|' "$out/appcast.xml"
+sed -i '' 's|https://github\.com/|https://invalid.test/|' "$out/appcast.xml"
+grep -qF "https://invalid.test/$RELEASE_REPO/" "$out/appcast.xml"
 if "$sparkle/bin/sign_update" --verify --ed-key-file "$work/private" "$out/appcast.xml" >/dev/null 2>&1; then
   echo "Tampered appcast was accepted" >&2
   exit 1
